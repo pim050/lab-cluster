@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: linkding-data-pvc
+  namespace: linkding
+spec:
+  accessModes:
+    - ReadWriteOnce
+# storagecClassName # This line was not added in the yaml. Because this line is not declared. Because it was not declared, it will return to a default.
+  resources:
+    requests:
+      storage: 1Gi
