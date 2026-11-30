@@ -29,6 +29,6 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
 
-        volumeMounts:
+          volumeMounts:
             - name: linkding-data-pvc
               mountPath: /etc/linkding/data
