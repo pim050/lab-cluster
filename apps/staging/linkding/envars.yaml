@@ -1,0 +1,22 @@
+apiVersion: v1
+data:
+    LD_SUPERUSER_NAME: ENC[AES256_GCM,data:OL1z5XvAPpI+Nm+E,iv:SWN8k/GOfd895A5CTDsBLKs02r7XDgR7hz+nBtdLgSk=,tag:U6N3gAziA1N1o8huQMaNRg==,type:str]
+    LD_SUPERUSER_PASSWORD: ENC[AES256_GCM,data:GQFKG6QQFm8P/NgQCBEZDF2Tu8eViTb4FspjsfYiKMn0vN/i,iv:uSeTgSf3aDrTAsHiWPrSAMMGY0fVMlhO7ImNgmDyOv8=,tag:GmOIZl5yDBMe01Wnqjq2Yg==,type:str]
+kind: Secret
+metadata:
+    name: linkding-credentials
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBPOW1DWE9aRjR2cUpMWkp0
+            Ylk5dmIxdWQrVng1RTMwNFF4bXZOMk1pVEJzCkxPRGJrR3Y4TTg2Q05kWFQ1ZTUz
+            bm5RclprLzhyNTNOR2NWR3pMVHJJd1kKLS0tIG9GRURoREhWZ1A3WHE5dndDU3B5
+            WGI1RXUrdEl6VDBrejNNMXJwdWo4VkkKwpryiNlqId8a5XHKWUu2mPz8kRcq/nJQ
+            1muC9uS3nuKSP8woMkxchPPx+RQHkhfVJrRXkd9Wxcul9/JaGp7x8g==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age12zdzw63p2rmy5ncwn0dhc6ahnvjml0t3237jaze9ayaxc679eulqu4wuse
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-15T04:22:47Z"
+    mac: ENC[AES256_GCM,data:8MUZu85wrMp1ffusX+UzfEa7x+zLQsj0qtyDOf2Xa7IwCkSboKhKoLqqIdtWLrNhL6u7Zt8N3LkQt9pZt90CBxoyNYoiKaV9Zr6oS1lhK6K3YmfpvU4geMDB8Mwc3su+AQjMvLH9mvimh55S0PDd+y9DEa0MVIAW0MAnfvAaAaM=,iv:kEt+QmaJKStnr+dHqGTrQsq+tuKglhQtjEQy+E2mp+U=,tag:9RnVFXppFw4Eg/3UNKhoew==,type:str]
+    version: 3.13.3
