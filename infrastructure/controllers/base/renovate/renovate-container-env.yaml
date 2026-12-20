@@ -1,0 +1,21 @@
+apiVersion: v1
+data:
+    RENOVATE_TOKEN: ENC[AES256_GCM,data:3gWOcSFT/fqeonNpmQS1VQMeivqkc3IoIapmtUU3kc6b+bi97EVWIhTpZoBwS8HEIAegOzV+uIA=,iv:Ks5oxUddLTI5Lowl72pg6uiOY04Ar/tqL5xMzYMOMpI=,tag:dw+G1b3HIPXaepQudEM5mA==,type:str]
+kind: Secret
+metadata:
+    name: renovate-container-env
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBDR1FLblRTd0JDU01mTTN6
+            Mmc2U1pBT1pBK05PYmZhRTNiVG1ONDJWeGlNCmFjSmFaeTYzQm43cTYyZ3JLOGNH
+            cmZoSnk3a2RHRmF4bUdHTklxZjBab2sKLS0tIDNIYlozQzB1NjA2Ump3S3pOc3M2
+            YnN3dkpEQ1ZJaU15dHlVVGlhSnVNZDgKAE0A09e4b+Ykuz6mFqImvltVERzexIIE
+            ZWD1NwjdwE5kfMPN2UyHZHwvfAtEUTSwEYC2W15Bg+As7MLxZUsIaQ==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age12zdzw63p2rmy5ncwn0dhc6ahnvjml0t3237jaze9ayaxc679eulqu4wuse
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-20T20:51:04Z"
+    mac: ENC[AES256_GCM,data:hryeK15iSY9hYeHpq8gcK884KlZBMTRcmGWfiUzdMFRt1BtCH1dksCdIS7HSxHluE3h7J4sIdN/9n6CmHYSFjKNYucrWdcW7D+1n5q4Uxmvq9gswBWunTCQhTboRKhoTL4a4M2iWVrsJCM4G2Rj3IGkhbk5XEOFr8z9wEurQwII=,iv:SJVmqvbxYHFczFSaztaC8Aeykq2d7w+qBw2QScBPI3Q=,tag:9Qc2UO6eKDwA6rcczmGmWw==,type:str]
+    version: 3.13.3
