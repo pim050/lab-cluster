@@ -1,2 +1,4 @@
 *.agekey
 *.agekey.*
+tls.key
+tls.crt
