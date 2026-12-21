@@ -354,7 +354,27 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
 **Learned:** Git doesn't track empty folders; they only show up in a commit once they contain a file.
 **Commit/PR:** `e9dbf87`
 
+**Stage 1: what I learned**
+- A Service is only a fixed address plus a forwarding rule (`port` → `targetPort` on pods matching the selector). It never checks whether the app actually listens. My Service was correct from the first push; it didn't connect until the app itself listened on 3005. *(Explanation by Claude after Stage 1 was solved.)*
+
+  | When | Service | App in pod listens on | Result |
+  |---|---|---|---|
+  | First push | 3005 → pod:3005 | 80 (image default `PORT=80`) | `connection refused` |
+  | Experiment (`service.yaml` commented out) | still there: `kubectl apply` doesn't delete | 80 | same |
+  | `PORT: '3005'` in ConfigMap | 3005 → pod:3005 | 3005 | connects |
+- `containerPort` in the Deployment is documentation for Kubernetes; the **app** decides which port it listens on (here via the `PORT` env var from its own docs). *(Explained by Claude after Stage 1 was solved.)*
+- "Service exists" ≠ "endpoint exists" ≠ "app answers". Check each layer.
+- If a test succeeds, check which route it took (two port-forwards on the same local port made a pod test look like a Service test).
+- `kubectl apply` merges; it doesn't remove fields or objects another tool (Flux) created. Use delete + apply or `replace` to test removals.
+
 **Proof it's done**
+
+**Service** (2026-12-21):
+```
+kubectl get svc -n audiobookshelf
+NAME             TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)    AGE
+audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
+```
 
 ---
 
@@ -386,6 +406,71 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
 **Proof it's done**
 
 ---
+
+## Command reference
+
+Commands that proved useful in this project. *(c) = suggested by Claude, (d) = found in the Kubernetes docs, (m) = from memory or my own notes.*
+
+**Inspect**
+| Command | What it shows |
+|---|---|
+| `kubectl get pods -n <ns>` (m) | Pods, status, restarts, age |
+| `kubectl get pods -n <ns> --sort-by=.metadata.creationTimestamp` (c) | Pods sorted by age |
+| `kubectl describe pod -n <ns> <pod>` (m) | Image, ports, env, mounts, events |
+| `kubectl get all -n <ns>` (c) | Everything in a namespace |
+| `kubectl get events -n <ns> --sort-by=.lastTimestamp` (c) | What happened, in order |
+| `kubectl logs -n <ns> <pod>` (c) | App output |
+| `kubectl get svc -n <ns>` | Services, type, ports |
+| `kubectl get endpointslices -n <ns>` (c) | Which pod IP:port a Service forwards to |
+| `kubectl get <resource> <name> -n <ns> -o yaml` (c) | Object as the cluster stored it (incl. defaults) |
+| `kubectl get pod -n <ns> <pod> --template='{{(index (index .spec.containers 0).ports 0).containerPort}}'` (d) | Declared containerPort |
+| `kubectl explain deployment.spec.template.spec.containers` (c) | Field docs in the terminal |
+
+**Inside the container**
+| Command | What it shows |
+|---|---|
+| `kubectl exec -it -n <ns> <pod> -- sh` (d) | Shell in the container (space after `--`; this image has no bash) |
+| `netstat -ntlp` (inside pod) (m) | Which port the app **really** listens on |
+| `ps aux` (inside pod) (m) | Running processes and the user they run as |
+| `kubectl exec -n <ns> <pod> -- env` (c) | Environment variables (did the ConfigMap arrive?) |
+
+**Access**
+| Command | What it does |
+|---|---|
+| `kubectl port-forward -n <ns> <pod> LOCAL:POD` (d) | Laptop port → pod port. LOCAL must be ≥1024 and free |
+| `kubectl port-forward -n <ns> svc/<svc> LOCAL:SVC` (c) | Same, through the Service |
+| `ss -ltnp` (c) | Which local program holds a port (`address already in use`) |
+| `jobs` / `kill %1` (c) | List and stop background port-forwards in the shell |
+
+**Test before pushing**
+| Command | What it does |
+|---|---|
+| `kubectl kustomize <path>` (c) | Render the overlay as Flux sees it |
+| `kubectl apply -k <path> --dry-run=server` (c) | Cluster validates without changing anything (fails for objects in a namespace that doesn't exist yet) |
+| `kubectl diff -k <path>` (c) | What would change |
+
+**Change and roll out**
+| Command | What it does |
+|---|---|
+| `kubectl apply -k <path>` | Apply locally (merges; doesn't remove) |
+| `kubectl delete deployment <name> -n <ns>` + `apply -k` (c) | Clean re-create to test removals |
+| `kubectl rollout status deployment/<name> -n <ns>` (c) | Wait for the new pod |
+| `kubectl rollout restart deployment/<name> -n <ns>` (c) | Fresh pod without changing config |
+
+**Flux** *(not available in the CKA)*
+| Command | What it does |
+|---|---|
+| `flux suspend kustomization apps` (c) | Stop syncing `apps/` to test locally |
+| `flux resume kustomization apps` (c) | Hand control back; cluster returns to `main` |
+| `flux reconcile kustomization apps --with-source` (c) | Fetch and apply now |
+| `kubectl get kustomization apps -n flux-system -o jsonpath='{.spec.suspend}'` (c) | Is it suspended? |
+
+**Git**
+| Command | What it does |
+|---|---|
+| `git switch -c <branch>` (c) | Work on a branch; Flux only deploys `main` |
+| `git pull --rebase` (c) | Get remote changes (commit first) |
+| `git restore <file>` (c) | Back to the last commit |
 
 ## Next step
 
