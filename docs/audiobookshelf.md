@@ -369,6 +369,8 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
 
 **Proof it's done**
 
+**GitOps** (2026-12-21): merged `wip/stage1-port` into `main` (`62ff950`), `flux resume kustomization apps` → `apps` Ready True, applied from `main`.
+
 **Service** (2026-12-21):
 ```
 kubectl get svc -n audiobookshelf
@@ -474,15 +476,14 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 
 ## Next step
 
-**Stage 1 works on branch `wip/stage1-port` (applied manually, Flux suspended). To finish it the GitOps way:**
-- [ ] Commit + push the branch
-- [ ] Merge `wip/stage1-port` into `main`, push
-- [ ] `flux resume kustomization apps`
-- [ ] Verify Flux deployed it: `apps` shows the new revision, pod listens on 3005, port-forward via the Service works (Service route verified on 2026-12-21; Flux deployment still to check)
-- [ ] Add a "Proof it's done" for Stage 1
-- [ ] Then: Stage 2
+**Stage 1: done** (2026-12-21). Merged into `main` (`62ff950`), Flux resumed, `apps` Ready True. Deployed through GitOps.
+
+**Stage 2: persistent volumes**
+- [ ] Look up the volumes the Audiobookshelf docs suggest
+- [ ] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
+- [ ] Design per volume: what it holds, size, where it mounts
+- [ ] Work on a new branch (e.g. `wip/stage2-storage`), test with Flux suspended, merge when it works
+- [ ] Proof: audiobooks and config survive a pod restart
 
 **Done:**
-- [x] ~~Design `apps/base/audiobookshelf/kustomization.yaml`~~
-- [x] ~~Redo `deployment.yaml` based on the Kubernetes docs example~~
-- [x] ~~Write `service.yaml`: ClusterIP Service for Stage 1~~
+- [x] ~~Stage 1: all four requirements, verified via the Service and deployed by Flux~~
