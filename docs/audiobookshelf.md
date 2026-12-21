@@ -29,6 +29,8 @@ Started: 2026-12-21
   - [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
   - [Service](https://kubernetes.io/docs/concepts/services-networking/service/)
   - [Use Port Forwarding to Access Applications in a Cluster](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
+  - [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
+  - [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
 
 ## Use of AI
 
@@ -69,6 +71,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 - Source for container details (image, ports, volumes, env): the official Docker Compose file from the Audiobookshelf docs, translated to Kubernetes manifests.
 - The ClusterIP is declared through `service.yaml` (a Service of type ClusterIP). The ClusterIP is something different from the application port.
 - The application port is 3005. It's currently hardcoded in `deployment.yaml`, but it still needs to be set through a ConfigMap.
+- **Approach after first working connection (2026-12-21):** the pod works in its basic state (no ports in `deployment.yaml`, port-forward 8080:80). That's the fixed baseline. From here, add the ConfigMap and experiment in `configmap.yaml` instead of changing the working `deployment.yaml`: one change at a time, so a failure points to the last change.
 - **Decision (2026-12-21):** Two options: fix the connection with the current file structure, or add the ConfigMap into the mix now (harder, more moving parts). Chose to keep the ConfigMap out for now and get the connection working first.
 - Draft ConfigMap for later: placed as `apps/base/audiobookshelf/configmap.yaml`, but not yet listed in `kustomization.yaml` (so Flux ignores it), not tested:
   ```yaml
