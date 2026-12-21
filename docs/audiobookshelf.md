@@ -28,6 +28,7 @@ Started: 2026-12-21
 - [Kubernetes documentation](https://kubernetes.io/docs/)
   - [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
   - [Service](https://kubernetes.io/docs/concepts/services-networking/service/)
+  - [Use Port Forwarding to Access Applications in a Cluster](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
 
 ## Use of AI
 
@@ -37,6 +38,7 @@ I use [Claude Code](https://claude.com/claude-code) (Anthropic) during this proj
 - Set up the structure of this log (this file's layout and section headings)
 - Help with documentation: wording, structure, recording failures and fixes clearly
 - Answer general Git/GitHub and tooling questions that aren't part of the assignment
+- Suggest general `kubectl` commands for inspecting and testing (e.g. `kubectl kustomize`, `--dry-run=server`, `kubectl get ... -o yaml`), without saying what the outcome should be. Where this happened, the log entry says so.
 
 **Claude does not**
 - Write, edit or review the manifests under `apps/`, or any other part of the solution
@@ -67,6 +69,17 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 - Source for container details (image, ports, volumes, env): the official Docker Compose file from the Audiobookshelf docs, translated to Kubernetes manifests.
 - The ClusterIP is declared through `service.yaml` (a Service of type ClusterIP). The ClusterIP is something different from the application port.
 - The application port is 3005. It's currently hardcoded in `deployment.yaml`, but it still needs to be set through a ConfigMap.
+- **Decision (2026-12-21):** Two options: fix the connection with the current file structure, or add the ConfigMap into the mix now (harder, more moving parts). Chose to keep the ConfigMap out for now and get the connection working first.
+- Draft ConfigMap for later: placed as `apps/base/audiobookshelf/configmap.yaml`, but not yet listed in `kustomization.yaml` (so Flux ignores it), not tested:
+  ```yaml
+  apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: audiobookshel-configmap
+  data:
+    port: 3005
+    type: ClusterIP
+  ```
 
 **Log**
 
@@ -80,6 +93,76 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Commit/PR:**
 -->
 
+### 2026-12-21: Port-forward test: connection failed
+**Did:** Found a port-forward example in the Kubernetes docs and ran it against the pod:
+```
+kubectl port-forward -n audiobookshelf <pod-name> 3005:3005
+```
+**Result:** The port-forward itself started (`Forwarding from 127.0.0.1:3005 -> 3005`), but the connection failed as soon as I opened it.
+**Failed:**
+```
+Handling connection for 3005
+E1221 16:00:13 portforward.go:549] "An error occurred forwarding" err="error forwarding port 3005 to pod ...:
+failed to connect to localhost:3005 inside namespace ..., IPv4: dial tcp4 127.0.0.1:3005: connect: connection refused
+IPv6 dial tcp6: address localhost: no suitable address found" localPort=3005 remotePort=3005
+error: lost connection to pod
+```
+**Investigating:** Looked in the official Docker Compose file for clues:
+```yaml
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    # ABS runs on port 13378 by default. If you want to change
+    # the port, only change the external port
+    ports:
+      - 13378:80
+```
+Not sure yet how to interpret this. How containers handle networking/ports is something I don't fully grasp yet. To read: Kubernetes docs, Concepts → Services, Load Balancing, and Networking.
+**Ruled out: indentation.** Suspected `- containerPort: 3005` in `deployment.yaml` needed 2 more spaces. Checked how the cluster stored the Deployment (`kubectl get deployment audiobookshelf-deployment -n audiobookshelf -o yaml`):
+```yaml
+      containers:
+      - image: ghcr.io/advplyr/audiobookshelf:3.0.0
+        imagePullPolicy: IfNotPresent
+        name: audiobookshelf
+        ports:
+        - containerPort: 3005
+          protocol: TCP
+```
+`containerPort` sits under `ports`, with the defaulted `protocol: TCP` next to it at the same indentation, so the cluster read it correctly. Indentation was not the issue.
+*Note: the `kubectl get ... -o yaml` command was suggested by Claude; I wouldn't have found it on my own yet. The conclusion is my own.*
+**Checked containerPort** (command found myself on the Kubernetes docs port-forward page):
+```
+kubectl get pod -n audiobookshelf <pod-name> --template='{{(index (index .spec.containers 0).ports 0).containerPort}}{{"\n"}}'
+3005
+```
+**Fix:**
+**Learned:**
+**Commit/PR:**
+
+### 2026-12-21: First push: pod running
+**Did:** Committed and pushed the Stage 1 groundwork (namespace, deployment, service, kustomizations). Pushed, then checked the cluster in k9s.
+**Result:** Flux deployed it. Audiobookshelf pod status `Running`, age 4m26s at time of checking.
+**`kubectl describe pod` (first via k9s, then repeated with plain kubectl):**
+```
+Image:          ghcr.io/advplyr/audiobookshelf:3.0.0
+Port:           3005/TCP
+State:          Running (started Mon, 21 Dec 2026 15:46:06 +0100)
+Ready:          True
+Restart Count:  0
+Environment:    <none>
+Mounts:         only the default service account token (no volumes yet)
+```
+**Events:** Scheduled → Pulling image → Pulled (≈150 MB, 9.2s) → Created → Started. No warnings.
+**Commands used (CKA-style, no k9s, typed from memory):**
+```
+kubectl get pods -n audiobookshelf
+kubectl describe pod -n audiobookshelf <pod-name>
+```
+**Failed:** `git pull --rebase` refused to run with uncommitted changes.
+**Fix:** Commit first, then `git pull --rebase`, then push.
+**Learned:** Order of git commands matters (commit → pull → push). `flux reconcile kustomization apps --with-source` forces Flux to fetch and apply instead of waiting. In k9s, Shift+A sorts by age. But k9s and flux aren't available in the CKA exam, so practise the same checks with plain `kubectl`.
+**Commit/PR:** `e9dbf87` feat(audiobookshelf): add namespace, deployment and service
+
 ### 2026-12-21: Activated service.yaml, traced the kustomization chain
 **Did:** Uncommented `service.yaml` in `apps/base/audiobookshelf/kustomization.yaml`. Then checked the whole reference chain:
 1. `apps/staging/kustomization.yaml` → lists `audiobookshelf`
@@ -88,8 +171,8 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Result:** Not pushed yet. `kubectl kustomize apps/staging/audiobookshelf/` renders without errors: Namespace, Service and Deployment all present, `namespace: audiobookshelf` applied to the Service and Deployment. Whether it meets the Stage 1 requirements and actually runs is only known after the push.
 **Failed:** `kubectl apply -k apps/staging/audiobookshelf --dry-run=server` → `namespace/audiobookshelf created (server dry run)`, then twice `Error from server (NotFound): namespaces "audiobookshelf" not found`. First suspect: `namespace.yaml`.
 **Fix:** No manifest error: a server dry run doesn't really create the namespace, so the other objects (Deployment, Service) can't be validated in it. The namespace itself was accepted. Full dry-run check only works once the namespace exists.
-**Learned:** Configs can be tested before pushing: `kubectl kustomize apps/staging/audiobookshelf` (renders the overlay as Flux would see it) and `kubectl apply -k apps/staging/audiobookshelf --dry-run=server` (asks the cluster whether it would accept it, without changing anything).
-**Commit/PR:**
+**Learned:** Configs can be tested before pushing: `kubectl kustomize apps/staging/audiobookshelf` (renders the overlay as Flux would see it) and `kubectl apply -k apps/staging/audiobookshelf --dry-run=server` (asks the cluster whether it would accept it, without changing anything). *Both commands were suggested by Claude.*
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: service.yaml
 **Did:** Wrote `apps/base/audiobookshelf/service.yaml`. Used the example from the Kubernetes docs Service page as a template and compared it with my linkding Service. Result: Service `audiobookshelf`, selector `app: audiobookshelf`, `port: 3005`.
@@ -97,8 +180,14 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Result:** Not pushed yet.
 **Failed:**
 **Fix:**
-**Learned:**
-**Commit/PR:**
+**Learned:** If `spec.type` is omitted, a Service defaults to `ClusterIP`. Verified in the cluster:
+```
+kubectl get svc -n audiobookshelf
+NAME             TYPE        CLUSTER-IP   EXTERNAL-IP   PORT(S)    AGE
+audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
+```
+**Update:** Added `type: ClusterIP` explicitly anyway, with a comment that it's the default. Not pushed yet. My plan: port and type should eventually be configured through `configmap.yaml`, but first I want it to run like this.
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Base kustomization.yaml
 **Did:** Noticed `apps/base/audiobookshelf/kustomization.yaml` was missing. Created it with linkding's as an example and rewrote it: `namespace: audiobookshelf`, resources `namespace.yaml` and `deployment.yaml`. Commented-out entries (`storage.yaml`, `service.yaml`, `pvc.yaml`) are reminders for files that still need to be made.
@@ -106,7 +195,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:**
 **Fix:**
 **Learned:**
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Redid deployment.yaml from Kubernetes docs example
 **Did:** Rewrote `apps/base/audiobookshelf/deployment.yaml` based on the docs example instead of the linkding copy. Deployment `audiobookshelf-deployment`, label `app: audiobookshelf`, 1 replica, container `audiobookshelf` with image `ghcr.io/advplyr/audiobookshelf:3.0.0`, `containerPort: 3005`. Removed the commented-out linkding leftovers.
@@ -115,7 +204,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:**
 **Fix:**
 **Learned:**
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Kubernetes docs: Deployment
 **Did:** Looked up Deployments in the Kubernetes docs (Concepts → Workloads → Workload Management → Deployments) and found the reference example manifest (`nginx-deployment`). Decided to redo my `deployment.yaml` from the docs instead of from my linkding copy.
@@ -123,7 +212,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:**
 **Fix:**
 **Learned:** Where Deployment lives in the Kubernetes docs structure, and that each concept page has a minimal example manifest to start from.
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: First deployment.yaml from linkding template
 **Did:** Wrote `apps/base/audiobookshelf/deployment.yaml` using linkding's deployment as a template. Active: Deployment `audiobookshelf`, 1 replica, label `app: audiobookshelf`, container image `ghcr.io/advplyr/audiobookshelf:3.0.0`. Commented out for later stages: volumes/PVC and volumeMounts (Stage 2), pod/container securityContext (Stage 3), envFrom secretRef, and the container port.
@@ -132,7 +221,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:** Unknown until pushed.
 **Fix:** Unknown until pushed.
 **Learned:** I'm using my notes as a guide for the groundwork and copying from earlier files, using my own apps (linkding) as a template. I haven't checked the Kubernetes docs: a missed opportunity to learn how to navigate their structure.
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Namespace manifest
 **Did:** Created `apps/base/audiobookshelf/namespace.yaml`: a `Namespace` named `audiobookshelf`.
@@ -140,7 +229,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:**
 **Fix:**
 **Learned:**
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Staging kustomization from linkding template
 **Did:** Copied `apps/staging/linkding/kustomization.yaml` to `apps/staging/audiobookshelf/` to use linkding as a template. Adapted it: `namespace: audiobookshelf`, and `resources` now only points to `../../base/audiobookshelf/`.
@@ -148,7 +237,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:**
 **Fix:**
 **Learned:**
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Registered app in staging
 **Did:** Added `audiobookshelf` to the `resources` list in `apps/staging/kustomization.yaml`, next to `linkding`.
@@ -156,7 +245,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:**
 **Fix:**
 **Learned:**
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 ### 2026-12-21: Folder structure and base files
 **Did:** Created `apps/base/audiobookshelf/` and `apps/staging/audiobookshelf/`, following the linkding layout (base + staging overlay). Audiobookshelf isn't deployed as a Helm chart, so instead of `repository.yaml` and `release.yaml` (as used for kube-prometheus-stack) I'm using plain manifests: `namespace.yaml`, `deployment.yaml`, `service.yaml` and `pvc.yaml`.
@@ -164,7 +253,7 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Failed:** –
 **Fix:** –
 **Learned:** Git doesn't track empty folders; they only show up in a commit once they contain a file.
-**Commit/PR:**
+**Commit/PR:** `e9dbf87`
 
 **Proof it's done**
 
@@ -201,9 +290,19 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 
 ## Next step
 
+**Where I stopped (2026-12-21, break):**
+- Stage 1: pod runs, Service is ClusterIP on 3005, but the port-forward connection fails (`connection refused`, see log).
+- Untested change in `deployment.yaml`: added `hostPort: 3005` under `ports`. Committed on branch `wip/stage1-port`, **not on main**, so Flux doesn't deploy it.
+- `configmap.yaml` drafted, not listed in `kustomization.yaml`.
+
+**When I come back:**
+- [ ] `git switch wip/stage1-port` and `git pull`
+- [ ] Write down what each port number means (13378, 80, both 3005s in the port-forward) and check them against the Service and port-forward docs
+- [ ] Test the deployment change without pushing to main (suspend Flux + `kubectl apply -k`, or a separate `kubectl run` test pod)
+- [ ] If it works: merge into main and push
+- [ ] Then: ConfigMap for the port (Stage 1 requirement)
+
+**Done:**
 - [x] ~~Design `apps/base/audiobookshelf/kustomization.yaml`~~
-- Work out the image for the Deployment, using the Docker Compose file as reference
 - [x] ~~Redo `deployment.yaml` based on the Kubernetes docs example~~
-- Look up the objects I'm using (Deployment, Service, ConfigMap) in the Kubernetes docs, to learn how the docs are structured
 - [x] ~~Write `service.yaml`: ClusterIP Service for Stage 1~~
-- Write a ConfigMap for the application port (3005) and use it instead of the hardcoded port

@@ -18,4 +18,5 @@ spec:
       - name: audiobookshelf
         image: ghcr.io/advplyr/audiobookshelf:3.0.0
         ports:
-        - containerPort: 3005 # in a later revision define this through a configmap
+          - containerPort: 3005 # in a later revision define this through a configmap
+          - hostPort: 3005

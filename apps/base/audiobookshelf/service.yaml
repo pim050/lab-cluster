@@ -7,4 +7,5 @@ spec:
     app: audiobookshelf
   ports:
     - port: 3005
+  type: ClusterIP # without this line. Kubernetes defaults to ClusterIP. Defined it regardless.
 # A Service can map any incoming port to a targetPort. By default and for convenience, the targetPort is set to the same value as the port field.
