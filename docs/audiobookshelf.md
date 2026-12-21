@@ -60,10 +60,10 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 ## Stage 1: Deploy, ConfigMap, ClusterIP
 
 **Requirements**
-- [ ] App listens on port 3005
-- [ ] Port set via a ConfigMap
-- [ ] ClusterIP Service on port 3005
-- [ ] Port-forward works and an audio file uploads
+- [x] App listens on port 3005 (verified with `netstat -ntlp` in the pod)
+- [x] Port set via a ConfigMap (`PORT` in `audiobookshelf-configmap`, loaded with `envFrom`)
+- [x] ClusterIP Service on port 3005 (`kubectl get svc`: ClusterIP, 3005/TCP; port-forward via `svc/audiobookshelf` works)
+- [x] Port-forward works and an audio file uploads (port-forward via the Service, uploaded a file and played it back in the browser)
 
 **Design / thoughts**
 - Groundwork done: folder structure, staging kustomization, namespace.
@@ -174,6 +174,65 @@ docker run -d -p 8080:80 nginx
   Local side (my laptop): on Linux, ports below 1024 are privileged; a normal user can't open them (explained by Claude).
 - **Port-forward 8080:80 works:** `kubectl port-forward -n audiobookshelf <pod> 8080:80`, then http://127.0.0.1:8080 shows the Audiobookshelf web UI. **First working connection!**
   - The first number (8080) is the outside: my laptop. The second (80) is the inside: the port in the pod.
+**Looked up `hostPort`** (Kubernetes API reference, container ports):
+> hostPort (integer): the number of port to expose on the host. If specified, this must be a valid port number, 0 < x < 65536. If HostNetwork is specified, this must match ContainerPort. *Most containers do not need this.*
+
+My interpretation: `hostPort` should be the external port. (To verify by testing on the branch.)
+
+**ConfigMap, revised** (`apps/base/audiobookshelf/configmap.yaml`):
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: audiobookshel-configmap
+data:
+  hostPort: 3005
+  type: ClusterIP
+```
+Removed `type: ClusterIP` from the ConfigMap: the Service type only belongs in `service.yaml`.
+
+Added `configmap.yaml` to `resources` in `apps/base/audiobookshelf/kustomization.yaml`.
+
+Open question: how do the values in the ConfigMap get pulled into `deployment.yaml`? To read: Configure a Pod to Use a ConfigMap (Kubernetes docs, Tasks).
+
+**Connected ConfigMap to Deployment:**
+- `configmap.yaml`: fixed name typo (`audiobookshel-configmap` → `audiobookshelf-configmap`), data now only `hostPort: 3005`.
+- `deployment.yaml`: added to the container:
+  ```yaml
+  envFrom:
+  - configMapRef:
+      name: audiobookshelf-configmap
+  ```
+- Dry run failed:
+  ```
+  kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+  namespace/audiobookshelf unchanged (server dry run)
+  deployment.apps/audiobookshelf-deployment configured (server dry run)
+  Error from server (BadRequest): ... ConfigMap in version "v1" cannot be handled as a ConfigMap:
+  json: cannot unmarshal number into Go struct field ConfigMap.data of type string
+  ```
+  "doh": the dry run caught it before applying.
+  **Fix:** quoted the value: `hostPort: '3005'`. ConfigMap `data` values must be strings, so a bare number fails.
+  Re-ran the dry run after the fix: success.
+  ```
+  namespace/audiobookshelf unchanged (server dry run)
+  configmap/audiobookshelf-configmap created (server dry run)
+  deployment.apps/audiobookshelf-deployment configured (server dry run)
+  ```
+- Applied for real, checked inside the new pod with `netstat -ntlp`: app still listens on **80**. The ConfigMap is applied, but the app's port didn't change.
+- `kubectl exec -n audiobookshelf <pod> -- env` (command suggested by Claude) shows `hostPort=3005`: the ConfigMap value **does** reach the container as an environment variable. So question 1 (does the value arrive?) = yes. Open: question 2, does the app understand this variable? Check the Audiobookshelf docs.
+- Audiobookshelf docs, environment variables, section **Network**:
+  | Variable | Default | Description |
+  |---|---|---|
+  | `HOST` | | The host Audiobookshelf binds to. Use 127.0.0.1 for localhost only, or leave unset for all interfaces. |
+  | `PORT` | | The TCP port Audiobookshelf will listen on. |
+- My conclusion: the ConfigMap key `hostPort` needs to be `HOST`. To test.
+- Looked at the `env` output again: next to my `hostPort=3005` there's already `PORT=80`, set by the image. That's the variable the app uses for its port. **Got it.**
+- Changed the ConfigMap key to `PORT`, applied, checked with `netstat -ntlp` inside the new pod: **app listens on 3005!** Port is now set through the ConfigMap.
+- Uncommented `service.yaml` in `kustomization.yaml` again. My reasoning: the Service asks for port 3005 from outside the pod; since `targetPort` defaults to `port`, it's effectively 3005:3005 now. Type is ClusterIP.
+- Port-forward **through the Service**: `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005` → http://127.0.0.1:3005 **connected!** Whole chain works: laptop 3005 → Service 3005 → pod 3005 (port from ConfigMap).
+- Set up the `root` account on first launch (password chosen myself, not logged here), **uploaded an audio file and played it back in the browser.**
+
 **Fix:**
 **Learned:** In `port-forward LOCAL:POD`, the first number is the outside (my machine), the second the inside (the pod). `netstat -ntlp` inside the pod shows which port the app really listens on.
 **Commit/PR:**
@@ -329,17 +388,13 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
 
 ## Next step
 
-**Where I stopped (2026-12-21, break):**
-- Stage 1: pod runs, Service is ClusterIP on 3005, but the port-forward connection fails (`connection refused`, see log).
-- Untested change in `deployment.yaml`: added `hostPort: 3005` under `ports`. Committed on branch `wip/stage1-port`, **not on main**, so Flux doesn't deploy it.
-- `configmap.yaml` drafted, not listed in `kustomization.yaml`.
-
-**When I come back:**
-- [ ] `git switch wip/stage1-port` and `git pull`
-- [ ] Write down what each port number means (13378, 80, both 3005s in the port-forward) and check them against the Service and port-forward docs
-- [ ] Test the deployment change without pushing to main (suspend Flux + `kubectl apply -k`, or a separate `kubectl run` test pod)
-- [ ] If it works: merge into main and push
-- [ ] Then: ConfigMap for the port (Stage 1 requirement)
+**Stage 1 works on branch `wip/stage1-port` (applied manually, Flux suspended). To finish it the GitOps way:**
+- [ ] Commit + push the branch
+- [ ] Merge `wip/stage1-port` into `main`, push
+- [ ] `flux resume kustomization apps`
+- [ ] Verify Flux deployed it: `apps` shows the new revision, pod listens on 3005, port-forward via the Service works
+- [ ] Add a "Proof it's done" for Stage 1
+- [ ] Then: Stage 2
 
 **Done:**
 - [x] ~~Design `apps/base/audiobookshelf/kustomization.yaml`~~
