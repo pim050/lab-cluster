@@ -62,8 +62,8 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 **Requirements**
 - [x] App listens on port 3005 (verified with `netstat -ntlp` in the pod)
 - [x] Port set via a ConfigMap (`PORT` in `audiobookshelf-configmap`, loaded with `envFrom`)
-- [x] ClusterIP Service on port 3005 (`kubectl get svc`: ClusterIP, 3005/TCP; port-forward via `svc/audiobookshelf` works)
-- [x] Port-forward works and an audio file uploads (port-forward via the Service, uploaded a file and played it back in the browser)
+- [x] ClusterIP Service on port 3005 (`kubectl get svc`: ClusterIP, 3005/TCP; port-forward via `svc/audiobookshelf` works, upload done through it)
+- [x] Port-forward works and an audio file uploads (port-forward directly to the pod, uploaded a file and played it back in the browser)
 
 **Design / thoughts**
 - Groundwork done: folder structure, staging kustomization, namespace.
@@ -230,7 +230,8 @@ Open question: how do the values in the ConfigMap get pulled into `deployment.ya
 - Looked at the `env` output again: next to my `hostPort=3005` there's already `PORT=80`, set by the image. That's the variable the app uses for its port. **Got it.**
 - Changed the ConfigMap key to `PORT`, applied, checked with `netstat -ntlp` inside the new pod: **app listens on 3005!** Port is now set through the ConfigMap.
 - Uncommented `service.yaml` in `kustomization.yaml` again. My reasoning: the Service asks for port 3005 from outside the pod; since `targetPort` defaults to `port`, it's effectively 3005:3005 now. Type is ClusterIP.
-- Port-forward **through the Service**: `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005` → http://127.0.0.1:3005 **connected!** Whole chain works: laptop 3005 → Service 3005 → pod 3005 (port from ConfigMap).
+- Connected at http://127.0.0.1:3005 **directly to the pod**: `kubectl port-forward -n audiobookshelf <pod> 3005:3005` was still running in another terminal. (Correction: I first thought this went through the Service, but local port 3005 was already taken by the pod port-forward, so the Service port-forward couldn't have opened it.) Route via the Service still to be verified.
+- Stopped all old port-forwards (`ss -ltnp` showed two `kubectl` processes still holding 3005 and 8080), restarted `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005`: website came up immediately, **uploaded the audiobook through the Service route.** Route laptop 3005 → Service 3005 → pod 3005 verified.
 - Set up the `root` account on first launch (password chosen myself, not logged here), **uploaded an audio file and played it back in the browser.**
 
 **Fix:**
@@ -392,7 +393,7 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
 - [ ] Commit + push the branch
 - [ ] Merge `wip/stage1-port` into `main`, push
 - [ ] `flux resume kustomization apps`
-- [ ] Verify Flux deployed it: `apps` shows the new revision, pod listens on 3005, port-forward via the Service works
+- [ ] Verify Flux deployed it: `apps` shows the new revision, pod listens on 3005, port-forward via the Service works (Service route verified on 2026-12-21; Flux deployment still to check)
 - [ ] Add a "Proof it's done" for Stage 1
 - [ ] Then: Stage 2
 
