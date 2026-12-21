@@ -135,8 +135,44 @@ Not sure yet how to interpret this. How containers handle networking/ports is so
 kubectl get pod -n audiobookshelf <pod-name> --template='{{(index (index .spec.containers 0).ports 0).containerPort}}{{"\n"}}'
 3005
 ```
+**Inside the pod (after break):**
+```
+kubectl exec -it -n audiobookshelf <pod-name> -- sh        # works
+kubectl exec -it -n audiobookshelf <pod-name> -- /bin/bash # doesn't: image has no bash
+```
+**Found in my own notes (Docker ports):**
+```
+-p HOST_PORT:CONTAINER_PORT
+docker run -d -p 8080:80 nginx
+# localhost:8080 gets forwarded to port 80 INSIDE THE CONTAINER
+```
+**Experiment: back to a basic state** (branch `wip/stage1-port`, not deployed):
+- `kustomization.yaml`: commented out `service.yaml`
+- `deployment.yaml`: commented out the whole `ports:` block (`containerPort: 3005`, `hostPort: 3005`)
+- Applied locally with `kubectl apply -k apps/staging/audiobookshelf/` (Flux suspend/apply/resume method suggested by Claude). Output: `namespace/audiobookshelf configured`, `deployment.apps/audiobookshelf-deployment configured`, plus a harmless warning per object about the missing `kubectl.kubernetes.io/last-applied-configuration` annotation (objects were created by Flux, not `kubectl apply`; kubectl patches it automatically).
+- **Gotcha 1:** first apply was undone: Flux wasn't suspended yet and re-applied `main` (`Applied revision: main@sha1:5e4e95a`). Checked with `kubectl get kustomization apps -n flux-system -o jsonpath='{.spec.suspend}'`, then suspended.
+- **Gotcha 2:** after suspending and re-applying, a 5s-old pod still showed `3005/TCP`. `kubectl apply` only removes fields it applied itself (tracked in the `last-applied-configuration` annotation); the ports were added by Flux, so kubectl left them. Fixed by `kubectl delete deployment ...` + `kubectl apply -k ...` (explanation and fix from Claude; the method was Claude's suggestion in the first place).
+- Outcome: new pod without any port in `kubectl describe pod`.
+- **Looked inside the new pod** (`kubectl exec -it -n audiobookshelf <pod> -- sh`; note: space after `--`, `--sh` is read as a kubectl flag):
+  ```
+  /app # netstat -ntlp
+  Proto Recv-Q Send-Q Local Address    Foreign Address  State   PID/Program name
+  tcp        0      0 :::80            :::*             LISTEN  -
+  /app # ps aux
+  PID   USER     TIME  COMMAND
+      1 root      0:00 tini -- node dist-server/index.js
+      7 root      0:02 {MainThread} node dist-server/index.js
+  ```
+  Found myself: `netstat -ntlp` shows which port the app really listens on inside the container.
+- **Port-forward 80:80 failed:**
+  ```
+  Unable to listen on port 80: ... listen tcp4 127.0.0.1:80: bind: permission denied
+  ```
+  Local side (my laptop): on Linux, ports below 1024 are privileged; a normal user can't open them (explained by Claude).
+- **Port-forward 8080:80 works:** `kubectl port-forward -n audiobookshelf <pod> 8080:80`, then http://127.0.0.1:8080 shows the Audiobookshelf web UI. **First working connection!**
+  - The first number (8080) is the outside: my laptop. The second (80) is the inside: the port in the pod.
 **Fix:**
-**Learned:**
+**Learned:** In `port-forward LOCAL:POD`, the first number is the outside (my machine), the second the inside (the pod). `netstat -ntlp` inside the pod shows which port the app really listens on.
 **Commit/PR:**
 
 ### 2026-12-21: First push: pod running
