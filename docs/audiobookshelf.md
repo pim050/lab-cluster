@@ -34,7 +34,7 @@ Started: 2026-12-21
 
 ## Use of AI
 
-I use [Claude Code](https://claude.com/claude-code) (Anthropic) during this project, within these constraints:
+I use [Claude Code](https://claude.com/claude-code) (Anthropic) during this project, within these constraints: (full description of how we work together: [working-with-claude-coach.md](working-with-claude-coach.md))
 
 **Claude does**
 - Set up the structure of this log (this file's layout and section headings)
@@ -51,9 +51,9 @@ If I'm stuck, Claude may at most point me to the relevant page in the [Kubernete
 
 ## Design
 
-- Overall approach:
+- Overall approach: I drafted a flowchart/roadmap for how to set up a new app (Obsidian: `Homelab OS/New app recipe.canvas`) and tried to follow it. My notes and roadmap keep me on track for now; in time this will be committed to memory more and more.
 - Decisions:
-- Open questions:
+- Open questions: I'm still grasping the topology and flow of the chain, starting from where it begins in Flux.
 
 ---
 
@@ -355,6 +355,7 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   29m
 **Commit/PR:** `e9dbf87`
 
 **Stage 1: what I learned**
+- **In my own words:** I was under the impression I had set it as 3005:3005, and I missed that the variable is declared as `PORT`, not `Port` or `port`.
 - A Service is only a fixed address plus a forwarding rule (`port` → `targetPort` on pods matching the selector). It never checks whether the app actually listens. My Service was correct from the first push; it didn't connect until the app itself listened on 3005. *(Explanation by Claude after Stage 1 was solved.)*
 
   | When | Service | App in pod listens on | Result |
