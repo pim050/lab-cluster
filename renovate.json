@@ -4,5 +4,12 @@
     "fileMatch": [
       "\\.yaml$"
     ]
-  }
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["kubernetes"],
+      "matchFileNames": ["clusters/**/flux-system/**"],
+      "enabled": false
+    }
+  ]
 }
