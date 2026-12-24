@@ -14,6 +14,19 @@ spec:
       labels:
         app: audiobookshelf
     spec:
+      volumes:
+        - name: audiobookshelf-config
+          persistentVoumeClaim:
+            claimName: audiobookshelf-config # this is the receiving end of the audiobookshelf-config pvc
+        - name: audiobookshelf-metadata
+          persistentVoumeClaim:
+            claimName: audiobookshelf-metadata # this is the receiving end of the audiobookshelf-config pvc
+        - name: audiobookshelf-audiobooks
+          persistentVoumeClaim:
+            claimName: audiobookshelf-audiobooks # this is the receiving end of the audiobookshelf-config pvc
+        - name: audiobookshelf-podcasts
+          persistentVoumeClaim:
+            claimName: audiobookshelf-podcasts # this is the receiving end of the audiobookshelf-config pvc
       containers:
       - name: audiobookshelf
         image: ghcr.io/advplyr/audiobookshelf:3.0.0
@@ -21,5 +34,15 @@ spec:
         - configMapRef:
             name: audiobookshelf-configmap
 #        ports:
-#          - containerPort: 3005 # in a later revision define this through a configmap
+#          - containerPort: 3005 # in a later revision define this through a configmap.
+#                                # In stage1 of the deployment this has been declared through the configmap. Leaving this is as a note for future reference.
 #          - hostPort: 3005
+        volumeMounts:
+          - mountPath: config
+            name: /config
+          - mountPath: metadata
+            name: /metadata
+          - mountPath: audiobooks
+            name: /audiobooks
+          - mountPath: podcasts
+            name: /podcasts

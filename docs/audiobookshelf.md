@@ -24,6 +24,7 @@ Started: 2026-12-21
 
 - [audiobookshelf.org](https://audiobookshelf.org/): official Audiobookshelf website
 - [Audiobookshelf documentation: Introduction](https://audiobookshelf.org/docs/documentation/introduction/)
+- [Audiobookshelf documentation: Install: Docker](https://audiobookshelf.org/docs/documentation/install/docker): suggested volumes (Stage 2)
 - [advplyr/audiobookshelf](https://github.com/advplyr/audiobookshelf): source code repository on GitHub
 - [Kubernetes documentation](https://kubernetes.io/docs/)
   - [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
@@ -31,6 +32,7 @@ Started: 2026-12-21
   - [Use Port Forwarding to Access Applications in a Cluster](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
   - [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
   - [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
+  - [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Stage 2)
 
 ## Use of AI
 
@@ -53,6 +55,8 @@ If I'm stuck, Claude may at most point me to the relevant page in the official d
 
 - Overall approach: I drafted a flowchart/roadmap for how to set up a new app (Obsidian: `Homelab OS/New app recipe.canvas`) and tried to follow it. My notes and roadmap keep me on track for now; in time this will be committed to memory more and more.
 - Decisions:
+  - **Stage 2 (2026-12-24):** `ReadWriteOnce`, keep the Deployment at 1 replica, and create 4 separate PVCs. Server-side storage in a local main folder on the server: `/srv/k8s/<app>/<pvc>`, so `/srv/k8s/audiobookshelf/<name of pvc>`.
+  - **Folder naming (2026-12-24):** naming options suggested by Claude (`/poddata/<app>/<pvc>`, `/apps/<app>/data/<pvc>`, `/srv/k8s/<app>/<pvc>`). **My choice and reason, in my own words:** `/srv/k8s/<app>/<pvc>`. There won't be a lot of folders in here, and with a reasonable folder name it's easy to navigate. Adding `/<app>/backup` later would still make sense 8 months later when browsing through the filesystem. Keeping true to a Linux standard is smart now, and builds muscle memory for the future.
 - Open questions: I'm still grasping the topology and flow of the chain, starting from where it begins in Flux.
 
 ---
@@ -388,8 +392,79 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
 - [ ] Audiobooks and config survive a pod restart
 
 **Design / thoughts**
+- **Volumes, in my own words:** I will need 4 separate volumes for `/config`, `/metadata`, `/audiobooks` and `/podcasts`. All these are on the pod side (right of the `:`).
+- **Storage layout:** on the server side, my side (left of the `:`): a local main folder on the server, `/srv/k8s/audiobookshelf/<name of pvc>`: 1 folder per app name, and 1 subfolder per PVC. See *Decisions* at the top for the reasoning.
+  - *Changed 2026-12-24: first plan was `/poddata/audiobookshelf/<volume>`, then `/apps/audiobookshelf/data/<name of pvc>`.*
+  | Pod path | Server path | Holds (my expectation) |
+  |---|---|---|
+  | `/config` | `/srv/k8s/audiobookshelf/<name of pvc>` | To check inside the pod |
+  | `/metadata` | `/srv/k8s/audiobookshelf/<name of pvc>` | Probably podcast images etc. |
+  | `/audiobooks` | `/srv/k8s/audiobookshelf/<name of pvc>` | The `.mp3` files, or whatever format they are |
+  | `/podcasts` | `/srv/k8s/audiobookshelf/<name of pvc>` | The audio files for podcasts |
+- **How storage and deployment fit together, in my own words:**
+  - `storage.yaml` will request the volume and claim it. Here the `accessMode: ReadWriteOnce` can be declared. Multiple nodes can still access the PVC.
+    - **Checked in the docs** ([Access Modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)):
+      > ReadWriteOnce: the volume can be mounted as read-write by a single node. ReadWriteOnce access mode still can allow multiple pods to access (read from or write to) that volume when the pods are running on the same node. For single pod access, please see ReadWriteOncePod.
+    - **Decision, in my own words:** With `ReadWriteOncePod` you limit access to the PVC to a single pod. However, to use this I need to use sidecars, and I don't want to bother with that just now. If I set the replicas of the Deployment to 1, I effectively create `ReadWriteOncePod`, without the extra work. So: `ReadWriteOnce` + 1 replica.
+  - In `deployment.yaml` we tell Kubernetes about the internal path and the now available external path, so the claim can be mounted into the container. This is done with `volumeMounts`. My notes say this goes under `spec.template.spec.containers`.
+- **Open question: ebooks.** I was under the impression Audiobookshelf manages ebooks as well. They're probably in a subfolder of `/audiobooks`; if not, that will be a 5th folder with its own PVC.
+- **Open question:** what's in `/config`? Check inside the pod.
+- **Branch naming, in my own words:** I named the branch `wip/audiobookshelf-stage2-storage` (`wip/<project>-<stage>-<topic>`). This way multiple projects can use the same convention, because the branch name declares which project it belongs to.
 
 **Log**
+
+### 2026-12-24: First draft of storage.yaml and volumes in deployment.yaml
+**Did:** Drafted `storage.yaml` (the PVCs) and the volume part of `deployment.yaml`. I was stuck on how to point from storage to the deployment, and how to list multiple PVCs. I had a hard time reading from the docs how to do this, so I looked up an example. I think I have the formatting right now.
+**Result:** Draft, not tested yet.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** It's a process that I still find a bit complicated, but having made this draft, it starts to make a little sense how it connects.
+**Commit/PR:**
+
+### 2026-12-24: Kubernetes docs: Persistent Volumes
+**Did:** Read [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Concepts → Storage). Picked two sections as templates:
+- *Pod specification adding Raw Block Device path in container*: take some of the code and add it to `deployment.yaml`.
+- *Reserving a PersistentVolume*: to build `storage.yaml`.
+**Result:** Not written yet.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** This is knowledge carrying over from my notes, referring to the official docs. The concept I'm applying is from the notes I've made. The experience of finding what I need in the docs is still hard: reading and understanding all the options being offered.
+**Commit/PR:**
+
+### 2026-12-24: Audiobookshelf docs: suggested volumes
+**Did:** Looked up the volumes in the Audiobookshelf Docker install docs ([Install: Docker](https://audiobookshelf.org/docs/documentation/install/docker)):
+```yaml
+volumes:
+  # These volumes are needed to keep your library persistent
+  # and allow media to be accessed by the ABS server.
+  - </path/to/config>:/config
+  - </path/to/metadata>:/metadata
+  # The path to the left of the colon is the path on your computer,
+  # and the path to the right of the colon is where the data is
+  # available to ABS in Docker. You can change these lines freely
+  # or add additional mounts for additional libraries.
+  - </path/to/audiobooks>:/audiobooks
+  - </path/to/podcasts>:/podcasts
+```
+**Result:** The docs suggest 4 volumes: `/config`, `/metadata`, `/audiobooks`, `/podcasts`. Storage layout and open questions: see *Design / thoughts* above.
+**Failed:**
+**Fix:**
+**Learned:** In `<left>:<right>`, the left side is the path on the server (my side), the right side is the path inside the pod.
+**Commit/PR:**
+
+### 2026-12-24: Work branch for Stage 2
+**Did:** Checked which branch I was on, then created a work branch and switched to it:
+```
+$ git branch --show-current
+main
+$ git switch -c wip/audiobookshelf-stage2-storage
+Switched to a new branch 'wip/audiobookshelf-stage2-storage'
+```
+**Result:** Working on `wip/audiobookshelf-stage2-storage`. Flux only deploys `main`, so nothing on this branch reaches the cluster until I merge.
+**Failed:**
+**Fix:**
+**Learned:**
+**Commit/PR:**
 
 **Proof it's done**
 
@@ -483,7 +558,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 - [ ] Look up the volumes the Audiobookshelf docs suggest
 - [ ] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
 - [ ] Design per volume: what it holds, size, where it mounts
-- [ ] Work on a new branch (e.g. `wip/stage2-storage`), test with Flux suspended, merge when it works
+- [ ] Work on a new branch (`wip/audiobookshelf-stage2-storage`, created 2026-12-24), test with Flux suspended, merge when it works
 - [ ] Proof: audiobooks and config survive a pod restart
 
 **Done:**
