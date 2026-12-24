@@ -4,9 +4,9 @@ This describes how I use [Claude Code](https://claude.com/claude-code) (Anthropi
 
 ## Roles
 
-**Me: the engineer.** I design, write, debug and fix everything that is part of the assignment: the manifests under `apps/`, the Flux setup, the commands I run against the cluster, and the decisions behind them.
+**I'm the engineer.** I design, write, debug and fix everything that is part of the assignment: the manifests under `apps/`, the Flux setup, the commands I run against the cluster, and the decisions behind them.
 
-**Claude: the logbook keeper and tool guide.** Claude helps me record what I do, keeps the log structured, and answers general questions about tooling that isn't part of the assignment.
+**Claude keeps the logbook.** Claude records what I do, keeps the log structured, and answers general questions about tooling that isn't part of the assignment.
 
 ## The rules
 
