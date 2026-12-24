@@ -33,6 +33,8 @@ Started: 2026-12-21
   - [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
   - [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
   - [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Stage 2)
+  - [Volumes → hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath) (Stage 2)
+  - [Configure a Pod to Use a PersistentVolume for Storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/) (Stage 2)
 
 ## Use of AI
 
@@ -407,19 +409,128 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
       > ReadWriteOnce: the volume can be mounted as read-write by a single node. ReadWriteOnce access mode still can allow multiple pods to access (read from or write to) that volume when the pods are running on the same node. For single pod access, please see ReadWriteOncePod.
     - **Decision, in my own words:** With `ReadWriteOncePod` you limit access to the PVC to a single pod. However, to use this I need to use sidecars, and I don't want to bother with that just now. If I set the replicas of the Deployment to 1, I effectively create `ReadWriteOncePod`, without the extra work. So: `ReadWriteOnce` + 1 replica.
   - In `deployment.yaml` we tell Kubernetes about the internal path and the now available external path, so the claim can be mounted into the container. This is done with `volumeMounts`. My notes say this goes under `spec.template.spec.containers`.
+- **Open: server path not declared yet (2026-12-24).** Noticed myself, after the dry run passed: I have not declared `/srv/k8s/audiobookshelf/<pvc>` as a path on the server side anywhere yet.
+  - First idea: put it under `containers` → `volumeMounts` → `mountPath: /srv/k8s/...`. Dropped, see below.
+  - **Corrected, in my own words:** `mountPath: "/config"` is the file location on the pod side. One line below is `name`. One line below that, I could add `hostPath:` → `path: "/srv/k8s/..."`. Not tried yet.
 - **Open question: ebooks.** I was under the impression Audiobookshelf manages ebooks as well. They're probably in a subfolder of `/audiobooks`; if not, that will be a 5th folder with its own PVC.
 - **Open question:** what's in `/config`? Check inside the pod.
 - **Branch naming, in my own words:** I named the branch `wip/audiobookshelf-stage2-storage` (`wip/<project>-<stage>-<topic>`). This way multiple projects can use the same convention, because the branch name declares which project it belongs to.
 
 **Log**
 
+### 2026-12-24: Dry run 4: hostPath for the server path
+**Did:** Added `hostPath` to declare the server path, then ran the dry run. In the applied config it shows up in `volumes`, next to `name` and `persistentVolumeClaim`:
+```
+"volumes":[{"hostPath":"/srv/k8s/audiobookshelf/config","name":"audiobookshelf-config","persistentVolumeClaim":{"claimName":"audiobookshelf-config"}}, ... (same for metadata, audiobooks, podcasts)
+```
+Dry run output (long JSON trimmed):
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts created (server dry run)
+The request is invalid: patch: Invalid value: "map[...]": cannot restore struct from: string
+```
+**Result:** PVCs still pass. The Deployment is invalid again since adding `hostPath`.
+**Failed:** I wrote the path on the same line: `hostPath: /srv/k8s/audiobookshelf/config`. Kubernetes expected a block under `hostPath:` and got a single value (`cannot restore struct from: string`).
+**Fix:** Compared with the example on [Volumes → hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath) (docs page pointed to by Claude). In my own words: `hostPath:` needs to be followed one line below by `path: /actual/path`. Result: the `cannot restore struct` error is gone; a new error appeared:
+```
+The Deployment "audiobookshelf-deployment" is invalid:
+* spec.template.spec.volumes[0].persistentVolumeClaim: Forbidden: may not specify more than 1 volume type
+  (same for volumes[1], [2], [3])
+* spec.template.spec.containers[0].volumeMounts[0].name: Not found: "audiobookshelf-config"
+  (same for metadata, audiobooks, podcasts)
+```
+Each volume now has both `persistentVolumeClaim` and `hostPath`.
+**Learned:**
+**Commit/PR:**
+
+### 2026-12-24: Dry run 3: volumeMounts names not found
+**Did:** Dry run after the three fixes from Dry run 2:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+namespace/audiobookshelf configured (server dry run)
+configmap/audiobookshelf-configmap configured (server dry run)
+service/audiobookshelf configured (server dry run)
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts created (server dry run)
+The Deployment "audiobookshelf-deployment" is invalid:
+* spec.template.spec.containers[0].volumeMounts[0].name: Not found: "config"
+* spec.template.spec.containers[0].volumeMounts[1].name: Not found: "metadata"
+* spec.template.spec.containers[0].volumeMounts[2].name: Not found: "audiobooks"
+* spec.template.spec.containers[0].volumeMounts[3].name: Not found: "podcasts"
+```
+Plus the usual harmless `last-applied-configuration` warnings.
+**Result:** All 4 PVCs pass the dry run. The Deployment is still invalid: 4 `volumeMounts` names not found.
+**Failed:**
+**Fix:** Attempt 1: switched the order of `volumes` and `volumeMounts` in `deployment.yaml`. My idea: maybe one needs to be declared before the other. Result: same error, so the order is not the cause.
+Attempt 2: compared my file with the example on [Configure a Pod to Use a PersistentVolume for Storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/) (docs page pointed to by Claude). Found it, in my own words: the volume name did not match the claim name. Result: **dry run passes.**
+```
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts created (server dry run)
+deployment.apps/audiobookshelf-deployment configured (server dry run)
+```
+Namespace, ConfigMap and Service `configured (server dry run)`, only the usual `last-applied-configuration` warnings. No errors.
+**Learned (in my own words):** I need to work out a template for this, colour-coded, with arrows pointing from A to B. I'm still not grasping the concept well enough, and my visual brain needs a little more to 'see' the errors. Also, this is the kind of thing that will grow with experience.
+**Commit/PR:**
+
+### 2026-12-24: Dry run 2: PVC quantity and Deployment fields
+**Did:** Ran the dry run again after fixing the hidden spaces and the missing `apiVersion: v1`:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+namespace/audiobookshelf configured (server dry run)
+configmap/audiobookshelf-configmap configured (server dry run)
+service/audiobookshelf configured (server dry run)
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+Error from server (BadRequest): error when creating "apps/staging/audiobookshelf/": PersistentVolumeClaim in version "v1" cannot be handled as a PersistentVolumeClaim: unable to parse quantity's suffix
+Error from server (Invalid): error when applying patch: ... (long JSON of the Deployment, trimmed) ...
+strict decoding error: unknown field "spec.template.spec.volumes[0].persistentVoumeClaim", unknown field "spec.template.spec.volumes[1].persistentVoumeClaim", unknown field "spec.template.spec.volumes[2].persistentVoumeClaim", unknown field "spec.template.spec.volumes[3].persistentVoumeClaim"
+```
+Plus the `last-applied-configuration` warnings for the namespace, ConfigMap, Service and Deployment (the harmless warning already seen in Stage 1).
+**Result:** The error got bigger. `storage.yaml` is now read, and 3 PVCs pass the dry run. Two errors left: one from a PersistentVolumeClaim, one from the Deployment.
+**Failed:** Typo in `deployment.yaml`: `persistentVoumeClaim` instead of `persistentVolumeClaim` (the `unknown field` error, once for each of the 4 volumes).
+**Fix:** Corrected it to `persistentVolumeClaim` in `deployment.yaml`.
+**Failed (2):** Next dry run: the `unknown field` errors were gone, the PVC error was still there:
+```
+Error from server (BadRequest): error when creating "apps/staging/audiobookshelf/": PersistentVolumeClaim in version "v1" cannot be handled as a PersistentVolumeClaim: unable to parse quantity's suffix
+```
+Cause: a typo in `storage.yaml`: `storage: 5Gik`.
+**Fix (2):** `storage: 5Gik` should be `storage: 5Gi`. Corrected it.
+**Failed (3):** In the `volumeMounts` of `deployment.yaml` I had `mountPath` and `name` mixed up: `mountPath: config` and `name: /config` (same for the other 3 volumes).
+**Fix (3):** In my own words: the `/` needs to be on the path (`mountPath: /config`) and not in the name.
+**Learned:**
+**Commit/PR:**
+
+### 2026-12-24: Dry run: storage.yaml malformed
+**Did:** Dry run after adding `storage.yaml` to the kustomization:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+error: accumulating resources: accumulation err='accumulating resources from '../../base/audiobookshelf/': '/home/pim/lab-cluster/apps/base/audiobookshelf' must resolve to a file': recursed accumulation of path '/home/pim/lab-cluster/apps/base/audiobookshelf': accumulating resources: accumulating resources from 'storage.yaml': MalformedYAMLError: yaml: line 8: could not find expected ':' in File: storage.yaml
+```
+**Result:** Failed before anything reached the cluster.
+**Failed:** There were hidden spaces in `storage.yaml` that showed up with `cat -An` as `M-BM-`. They came in through copy-paste from a Google result.
+**Fix:** Replaced the hidden spaces with normal spaces.
+**Failed (2):** The sections for PVC 2, 3 and 4 were missing `apiVersion: v1`, which gave an error.
+**Fix (2):** Added `apiVersion: v1` to each of those sections.
+**Learned (in my own words):** I should learn better vim commands to help with copy-paste.
+With `---`, apparently each section is treated as a new file, and hence `apiVersion: v1` needs to be on line 1 of each section. *(In my own words.)*
+`M-BM-` is how `cat -A` shows a non-breaking space (bytes `C2 A0`): it looks like a space, but YAML doesn't treat it as one. *(Explanation by Claude after it was fixed.)*
+**Commit/PR:**
+
 ### 2026-12-24: First draft of storage.yaml and volumes in deployment.yaml
 **Did:** Drafted `storage.yaml` (the PVCs) and the volume part of `deployment.yaml`. I was stuck on how to point from storage to the deployment, and how to list multiple PVCs. I had a hard time reading from the docs how to do this, so I looked up an example. I think I have the formatting right now.
-**Result:** Draft, not tested yet.
-**Failed:**
-**Fix:**
+**Result:** Draft, not tested yet. Committed and pushed to the work branch (`70488c4`).
+**Failed:** Forgot to add `storage.yaml` to `kustomization.yaml` (noticed it myself after the push).
+**Fix:** Added `storage.yaml` to `resources` in `apps/base/audiobookshelf/kustomization.yaml`. Kustomize now reads it (see the dry run below).
 **Learned (in my own words):** It's a process that I still find a bit complicated, but having made this draft, it starts to make a little sense how it connects.
-**Commit/PR:**
+**Commit/PR:** `70488c4`
 
 ### 2026-12-24: Kubernetes docs: Persistent Volumes
 **Did:** Read [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Concepts → Storage). Picked two sections as templates:
@@ -503,6 +614,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 | `kubectl get <resource> <name> -n <ns> -o yaml` (c) | Object as the cluster stored it (incl. defaults) |
 | `kubectl get pod -n <ns> <pod> --template='{{(index (index .spec.containers 0).ports 0).containerPort}}'` (d) | Declared containerPort |
 | `kubectl explain deployment.spec.template.spec.containers` (c) | Field docs in the terminal |
+| `cat -An <file>` (m) | Shows hidden characters and line numbers (`M-BM-` = non-breaking space, `$` = end of line) |
 
 **Inside the container**
 | Command | What it shows |
@@ -555,6 +667,8 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 **Stage 1: done** (2026-12-21). Merged into `main` (`62ff950`), Flux resumed, `apps` Ready True. Deployed through GitOps.
 
 **Stage 2: persistent volumes**
+- **Where I left off (2026-12-24, 23:00):** dry run fails with `may not specify more than 1 volume type` (each volume has both `persistentVolumeClaim` and `hostPath`), plus follow-up `volumeMounts ... Not found`. Next: work out what that error means for where the server path `/srv/k8s/audiobookshelf/<pvc>` should be declared. See *Dry run 4*.
+- [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
 - [ ] Look up the volumes the Audiobookshelf docs suggest
 - [ ] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
 - [ ] Design per volume: what it holds, size, where it mounts
