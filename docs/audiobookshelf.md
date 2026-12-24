@@ -34,7 +34,7 @@ Started: 2026-12-21
 
 ## Use of AI
 
-I use [Claude Code](https://claude.com/claude-code) (Anthropic) during this project, within these constraints: (full description of how we work together: [working-with-claude-coach.md](working-with-claude-coach.md))
+I use [Claude Code](https://claude.com/claude-code) (Anthropic) during this project, within these constraints: (full description of how we work together: [working-with-claude-coach.md](claude-coach/working-with-claude-coach.md))
 
 **Claude does**
 - Set up the structure of this log (this file's layout and section headings)

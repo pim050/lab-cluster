@@ -1,6 +1,6 @@
 # How I work with Claude Coach on the Audiobookshelf capstone
 
-This describes how I use [Claude Code](https://claude.com/claude-code) (Anthropic) during the Audiobookshelf capstone, Stages 1 to 3. The goal of the capstone is that **I** learn to deploy an app through GitOps, so Claude's role is limited on purpose. The project log is in [audiobookshelf.md](audiobookshelf.md).
+This describes how I use [Claude Code](https://claude.com/claude-code) (Anthropic) during the Audiobookshelf capstone, Stages 1 to 3. The goal of the capstone is that **I** learn to deploy an app through GitOps, so Claude's role is limited on purpose. The project log is in [audiobookshelf.md](../audiobookshelf.md).
 
 ## Roles
 
