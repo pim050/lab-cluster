@@ -1,6 +1,6 @@
 # How I work with Claude Coach on the Audiobookshelf capstone
 
-This describes how I use [Claude Code](https://claude.com/claude-code) (Anthropic) during the Audiobookshelf capstone, Stages 1 to 3. The goal of the capstone is that **I** learn to deploy an app through GitOps, so Claude's role is limited on purpose. The project log is in [audiobookshelf.md](../audiobookshelf.md).
+This describes how I use [Claude Code](https://claude.com/claude-code) (Anthropic) during the Audiobookshelf capstone, Stages 1 to 3. The goal of the capstone is that **I** learn to deploy an app through GitOps, so Claude's role is limited on purpose. The project log is in [audiobookshelf.md](../audiobookshelf.md), and the general version of these rules, as a reusable Claude Code skill, is in [SKILL.md](SKILL.md).
 
 ## Roles
 
@@ -23,7 +23,7 @@ This describes how I use [Claude Code](https://claude.com/claude-code) (Anthropi
 - Run commands against the cluster
 - Handle secret values (tunnel token, SOPS keys, passwords). They never go in the log or in a chat.
 
-**When I'm stuck**, Claude may at most point me to the relevant page in the [Kubernetes documentation](https://kubernetes.io/docs/). Finding the answer on that page is up to me.
+**When I'm stuck**, Claude may at most point me to the relevant page in the official documentation of the tool I'm working with (e.g. [Kubernetes](https://kubernetes.io/docs/), [Flux](https://fluxcd.io/flux/), [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) or [SOPS](https://getsops.io/docs/)). Finding the answer on that page is up to me.
 
 **After a stage is solved**, I can ask Claude to explain why something worked or failed. Those explanations go in the log marked *(Explanation by Claude after Stage N was solved.)*, so they're never mistaken for my own conclusions.
 
@@ -47,7 +47,7 @@ Everything in the log is marked so it's clear where it came from:
 | Mark | Meaning |
 |---|---|
 | *(c)* | Command suggested by Claude |
-| *(d)* | Found in the Kubernetes docs |
+| *(d)* | Found in the official docs |
 | *(m)* | From memory or my own notes |
 | *Explanation by Claude after Stage N was solved* | Claude's explanation, added after I solved it myself |
 | *In my own words* | My own conclusion |

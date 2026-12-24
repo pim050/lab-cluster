@@ -47,7 +47,7 @@ I use [Claude Code](https://claude.com/claude-code) (Anthropic) during this proj
 - Give hints, solution steps or troubleshooting answers for the stages
 - Run commands against the cluster
 
-If I'm stuck, Claude may at most point me to the relevant page in the [Kubernetes documentation](https://kubernetes.io/docs/). All design decisions, manifests, debugging and fixes in this project are my own work.
+If I'm stuck, Claude may at most point me to the relevant page in the official documentation of the tool I'm working with (e.g. [Kubernetes](https://kubernetes.io/docs/), [Flux](https://fluxcd.io/flux/), [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) or [SOPS](https://getsops.io/docs/)). All design decisions, manifests, debugging and fixes in this project are my own work.
 
 ## Design
 
