@@ -418,6 +418,17 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
 
 **Log**
 
+### 2026-12-31: Working on `may not specify more than 1 volume type`
+**Did:** Reading [Volumes](https://kubernetes.io/docs/concepts/storage/volumes/) (Concepts → Storage) to understand the error:
+- *hostPath volume types*: "In addition to the required path property, you can optionally specify a type for a hostPath volume."
+- *local*: "A local volume represents a mounted local storage device such as a disk, partition or directory."
+**Result:** Understood the error. Each of my 4 `volumes` entries gives 2 volume types: `persistentVolumeClaim` (`claimName`) and `hostPath` (`path`). Only 1 is allowed per entry.
+**Failed:**
+**Fix:**
+**Learned:** "Volume type" in the error = the kind of volume (`persistentVolumeClaim`, `hostPath`, `local`, `configMap`, …), checked per entry in `volumes` (`volumes[0]`, `[1]`, …). Not the same as the optional `type:` field under `hostPath`. *(Term explained by Claude; counting the 2 types per entry was my own conclusion.)*
+**Next idea:** Where can the server path go instead? Back to [Persistent Volumes → Raw Block Volume Support](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#raw-block-volume-support) (the example from the KubeCraft module): it shows 3 manifests, a `PersistentVolume`, a `PersistentVolumeClaim` and a `Pod`. I think the answer should be in here.
+**Commit/PR:**
+
 ### 2026-12-31: Renamed PVCs, new mount paths, storageClassName note
 **Did:** Changes after studying PV/PVC (v2 note):
 - `storage.yaml`:
@@ -698,7 +709,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 **Stage 1: done** (2026-12-21). Merged into `main` (`62ff950`), Flux resumed, `apps` Ready True. Deployed through GitOps.
 
 **Stage 2: persistent volumes**
-- **Where I left off (2026-12-24, 23:00):** dry run fails with `may not specify more than 1 volume type` (each volume has both `persistentVolumeClaim` and `hostPath`), plus follow-up `volumeMounts ... Not found`. Next: work out what that error means for where the server path `/srv/k8s/audiobookshelf/<pvc>` should be declared. See *Dry run 4*.
+- **Where I left off (2026-12-31):** Understood `may not specify more than 1 volume type`: each `volumes` entry has both `persistentVolumeClaim` and `hostPath`. Next: work out where the server path `/srv/k8s/audiobookshelf/<pvc>` goes instead, using the PV / PVC / Pod example on the Persistent Volumes page. Questions to answer: which of those 3 objects don't I have yet, and is *raw block* (`volumeMode: Block`) what my folders are? Then: the naming test (`config-vol`). See the 2026-12-31 entries.
 - [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
 - [ ] Look up the volumes the Audiobookshelf docs suggest
 - [ ] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
