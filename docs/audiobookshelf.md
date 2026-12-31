@@ -418,6 +418,37 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
 
 **Log**
 
+### 2026-12-31: Renamed PVCs, new mount paths, storageClassName note
+**Did:** Changes after studying PV/PVC (v2 note):
+- `storage.yaml`:
+  - Renamed the 4 PVCs with a `-pvc` suffix: `audiobookshelf-config-pvc`, `audiobookshelf-metadata-pvc`, `audiobookshelf-audiobooks-pvc`, `audiobookshelf-podcasts-pvc`.
+  - New comment on the config PVC: `# PVC, points to claimName, mounted at '- mountPath: /app/<folder-name>`.
+  - Added a commented-out line under `accessModes` in the config PVC: `# storageClassName: ""` with the note *Empty string must be explicitly set otherwise default StorageClass will be set.*
+- `deployment.yaml`:
+  - `volumeMounts`: `mountPath` changed from `/config`, `/metadata`, `/audiobooks`, `/podcasts` to `/app/config`, `/app/metadata`, `/app/audiobooks`, `/app/podcasts`; `name` now with the `-pvc` suffix.
+  - `volumes`: `name` and `claimName` now with the `-pvc` suffix. Removed the `# this is the receiving end ...` comment from 3 of the 4 volumes (kept on config). `hostPath` blocks unchanged.
+**Why (in my own words):** I changed the names in an effort to specify more what the name/function is. It's still a bit vague, or at least it's not muscle memory yet.
+**Result:** Dry run with the `-pvc` names: the 4 PVCs pass (`audiobookshelf-*-pvc created (server dry run)`). The Deployment has the same errors as in Dry run 4 (`may not specify more than 1 volume type` for all 4 volumes, plus `volumeMounts[...].name: Not found`), now with the `-pvc` names.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** The name under `volumes` → `name` (e.g. `appname_folder-1-pvc`) is arbitrary. But on the container level, that arbitrary name needs to be copied to match the source in `spec.volumes` → `persistentVolumeClaim` → `claimName: <arbitrary>`.
+**Learned, refined (in my own words):** In `deployment.yaml`, `spec.volumes` → `name` can be arbitrary. `spec.containers` → `volumeMounts` → `name` must be an exact copy of that arbitrary name.
+Also: `metadata.name` in `storage.yaml` needs to exactly follow the arbitrary name as well.
+**My model so far (in my own words, to test):** The only arbitrary one, the origin, is in `deployment.yaml` and is declared at pod level, under `volumes` → `name`. The PV name (the name under `volumes` → `name`) is arbitrary, and everything else belonging to that PV name needs to copy/link the PV name.
+  - Test: give `volumes` → `name` (and `volumeMounts` → `name`) a different name than the PVC, e.g. `config-vol`, and run the dry run. If my model is right, `claimName` and `metadata.name` then have to change to `config-vol` too.
+**Commit/PR:**
+
+### 2026-12-31: Studied PV and PVC again
+**Did:**
+- Watched a module on PV and PVC in the KubeCraft resources.
+- Went over [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) again, looking at *Raw Block Device path in container*, which was used in the KubeCraft module.
+- Wrote a new note on storage: Obsidian `Kubernetes OS/05-02 - Persistent Storage -v2` (v1: `05-02 Persistent Storage`).
+**Result:** v2 is easier to read compared to v1. Still not completely happy with the layout.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** In my example I tried to mark which parts of the structure need to be an exact copy of a path or name, and at what level (indentation) the volume is declared and at what level the PVC is declared.
+**Commit/PR:**
+
 ### 2026-12-24: Dry run 4: hostPath for the server path
 **Did:** Added `hostPath` to declare the server path, then ran the dry run. In the applied config it shows up in `volumes`, next to `name` and `persistentVolumeClaim`:
 ```

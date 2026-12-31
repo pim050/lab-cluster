@@ -21,32 +21,32 @@ spec:
         - configMapRef:
             name: audiobookshelf-configmap
         volumeMounts:
-          - mountPath: "/config"
-            name: audiobookshelf-config
-          - mountPath: "/metadata"
-            name: audiobookshelf-metadata
-          - mountPath: "/audiobooks"
-            name: audiobookshelf-audiobooks
-          - mountPath: "/podcasts"
-            name: audiobookshelf-podcasts
+          - mountPath: "/app/config"
+            name: audiobookshelf-config-pvc
+          - mountPath: "/app/metadata"
+            name: audiobookshelf-metadata-pvc
+          - mountPath: "/app/audiobooks"
+            name: audiobookshelf-audiobooks-pvc
+          - mountPath: "/app/podcasts"
+            name: audiobookshelf-podcasts-pvc
       volumes:
-        - name: audiobookshelf-config
+        - name: audiobookshelf-config-pvc
           persistentVolumeClaim:
-            claimName: audiobookshelf-config # this is the receiving end of the audiobookshelf-config pvc
+            claimName: audiobookshelf-config-pvc # this is the receiving end of the audiobookshelf-config pvc
           hostPath:
             path: /srv/k8s/audiobookshelf/config
-        - name: audiobookshelf-metadata
+        - name: audiobookshelf-metadata-pvc
           persistentVolumeClaim:
-            claimName: audiobookshelf-metadata # this is the receiving end of the audiobookshelf-config pvc
+            claimName: audiobookshelf-metadata-pvc
           hostPath:
             path: /srv/k8s/audiobookshelf/metadata
-        - name: audiobookshelf-audiobooks
+        - name: audiobookshelf-audiobooks-pvc
           persistentVolumeClaim:
-            claimName: audiobookshelf-audiobooks # this is the receiving end of the audiobookshelf-config pvc
+            claimName: audiobookshelf-audiobooks-pvc
           hostPath:
             path: /srv/k8s/audiobookshelf/audiobooks
-        - name: audiobookshelf-podcasts
+        - name: audiobookshelf-podcasts-pvc
           persistentVolumeClaim:
-            claimName: audiobookshelf-podcasts # this is the receiving end of the audiobookshelf-config pvc
+            claimName: audiobookshelf-podcasts-pvc
           hostPath:
             path: /srv/k8s/audiobookshelf/podcasts
