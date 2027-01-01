@@ -20,6 +20,25 @@ spec:
         envFrom:
         - configMapRef:
             name: audiobookshelf-configmap
-#        ports:
-#          - containerPort: 3005 # in a later revision define this through a configmap
-#          - hostPort: 3005
+        volumeMounts:
+          - mountPath: "/config"
+            name: audiobookshelf-config-pvc
+          - mountPath: "/metadata"
+            name: audiobookshelf-metadata-pvc
+          - mountPath: "/audiobooks"
+            name: audiobookshelf-audiobooks-pvc
+          - mountPath: "/podcasts"
+            name: audiobookshelf-podcasts-pvc
+      volumes:
+        - name: audiobookshelf-config-pvc
+          persistentVolumeClaim:
+            claimName: audiobookshelf-config-pvc # this is the receiving end of the audiobookshelf-config pvc
+        - name: audiobookshelf-metadata-pvc
+          persistentVolumeClaim:
+            claimName: audiobookshelf-metadata-pvc
+        - name: audiobookshelf-audiobooks-pvc
+          persistentVolumeClaim:
+            claimName: audiobookshelf-audiobooks-pvc
+        - name: audiobookshelf-podcasts-pvc
+          persistentVolumeClaim:
+            claimName: audiobookshelf-podcasts-pvc

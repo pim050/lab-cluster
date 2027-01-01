@@ -24,6 +24,7 @@ Started: 2026-12-21
 
 - [audiobookshelf.org](https://audiobookshelf.org/): official Audiobookshelf website
 - [Audiobookshelf documentation: Introduction](https://audiobookshelf.org/docs/documentation/introduction/)
+- [Audiobookshelf documentation: Install: Docker](https://audiobookshelf.org/docs/documentation/install/docker): suggested volumes (Stage 2)
 - [advplyr/audiobookshelf](https://github.com/advplyr/audiobookshelf): source code repository on GitHub
 - [Kubernetes documentation](https://kubernetes.io/docs/)
   - [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
@@ -31,6 +32,10 @@ Started: 2026-12-21
   - [Use Port Forwarding to Access Applications in a Cluster](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/)
   - [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
   - [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
+  - [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Stage 2)
+  - [Volumes → hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath) (Stage 2)
+  - [Volumes → local](https://kubernetes.io/docs/concepts/storage/volumes/#local) (Stage 2)
+  - [Configure a Pod to Use a PersistentVolume for Storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/) (Stage 2)
 
 ## Use of AI
 
@@ -53,6 +58,10 @@ If I'm stuck, Claude may at most point me to the relevant page in the official d
 
 - Overall approach: I drafted a flowchart/roadmap for how to set up a new app (Obsidian: `Homelab OS/New app recipe.canvas`) and tried to follow it. My notes and roadmap keep me on track for now; in time this will be committed to memory more and more.
 - Decisions:
+  - **Stage 2 (2026-12-24):** `ReadWriteOnce`, keep the Deployment at 1 replica, and create 4 separate PVCs. Server-side storage in a local main folder on the server: `/srv/k8s/<app>/<pvc>`, so `/srv/k8s/audiobookshelf/<name of pvc>`.
+  - **Storage location (2027-01-01):** not the default StorageClass (`local-path`, which picks its own path under `/var/lib/rancher/k3s/storage/`). I want to declare myself where the data goes.
+  - **PersistentVolume (2027-01-01):** statically created `local` PVs, **one per folder** under `/srv/k8s/audiobookshelf/` (confirmed by the test: 1 PV binds only 1 PVC), bound to node `prodesk01`. `storageClassName: local-storage` on PVs and PVCs. No `hostPath` in the Deployment.
+  - **Folder naming (2026-12-24):** naming options suggested by Claude (`/poddata/<app>/<pvc>`, `/apps/<app>/data/<pvc>`, `/srv/k8s/<app>/<pvc>`). **My choice and reason, in my own words:** `/srv/k8s/<app>/<pvc>`. There won't be a lot of folders in here, and with a reasonable folder name it's easy to navigate. Adding `/<app>/backup` later would still make sense 8 months later when browsing through the filesystem. Keeping true to a Linux standard is smart now, and builds muscle memory for the future.
 - Open questions: I'm still grasping the topology and flow of the chain, starting from where it begins in Flux.
 
 ---
@@ -384,14 +393,589 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
 ## Stage 2: Persistent volumes
 
 **Requirements**
-- [ ] A PVC for every volume the Audiobookshelf docs suggest
-- [ ] Audiobooks and config survive a pod restart
+- [x] A PVC for every volume the Audiobookshelf docs suggest (4 PVCs: config, metadata, audiobooks, podcasts; each `Bound` to its own `local` PV)
+- [x] Audiobooks and config survive a pod restart (uploaded podcast still there and playable after deleting the pod; login still works)
 
 **Design / thoughts**
+- **Volumes, in my own words:** I will need 4 separate volumes for `/config`, `/metadata`, `/audiobooks` and `/podcasts`. All these are on the pod side (right of the `:`).
+- **Storage layout:** on the server side, my side (left of the `:`): a local main folder on the server, `/srv/k8s/audiobookshelf/<name of pvc>`: 1 folder per app name, and 1 subfolder per PVC. See *Decisions* at the top for the reasoning.
+  - *Changed 2026-12-24: first plan was `/poddata/audiobookshelf/<volume>`, then `/apps/audiobookshelf/data/<name of pvc>`.*
+  | Pod path | Server path | Holds (my expectation) |
+  |---|---|---|
+  | `/config` | `/srv/k8s/audiobookshelf/<name of pvc>` | To check inside the pod |
+  | `/metadata` | `/srv/k8s/audiobookshelf/<name of pvc>` | Probably podcast images etc. |
+  | `/audiobooks` | `/srv/k8s/audiobookshelf/<name of pvc>` | The `.mp3` files, or whatever format they are |
+  | `/podcasts` | `/srv/k8s/audiobookshelf/<name of pvc>` | The audio files for podcasts |
+- **How storage and deployment fit together, in my own words:**
+  - `storage.yaml` will request the volume and claim it. Here the `accessMode: ReadWriteOnce` can be declared. Multiple nodes can still access the PVC.
+    - **Checked in the docs** ([Access Modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)):
+      > ReadWriteOnce: the volume can be mounted as read-write by a single node. ReadWriteOnce access mode still can allow multiple pods to access (read from or write to) that volume when the pods are running on the same node. For single pod access, please see ReadWriteOncePod.
+    - **Decision, in my own words:** With `ReadWriteOncePod` you limit access to the PVC to a single pod. However, to use this I need to use sidecars, and I don't want to bother with that just now. If I set the replicas of the Deployment to 1, I effectively create `ReadWriteOncePod`, without the extra work. So: `ReadWriteOnce` + 1 replica.
+  - In `deployment.yaml` we tell Kubernetes about the internal path and the now available external path, so the claim can be mounted into the container. This is done with `volumeMounts`. My notes say this goes under `spec.template.spec.containers`.
+- **Open: server path not declared yet (2026-12-24).** Noticed myself, after the dry run passed: I have not declared `/srv/k8s/audiobookshelf/<pvc>` as a path on the server side anywhere yet.
+  - First idea: put it under `containers` → `volumeMounts` → `mountPath: /srv/k8s/...`. Dropped, see below.
+  - **Corrected, in my own words:** `mountPath: "/config"` is the file location on the pod side. One line below is `name`. One line below that, I could add `hostPath:` → `path: "/srv/k8s/..."`. Not tried yet.
+- **Open question: ebooks.** I was under the impression Audiobookshelf manages ebooks as well. They're probably in a subfolder of `/audiobooks`; if not, that will be a 5th folder with its own PVC.
+- **Open question:** what's in `/config`? Check inside the pod.
+- **Branch naming, in my own words:** I named the branch `wip/audiobookshelf-stage2-storage` (`wip/<project>-<stage>-<topic>`). This way multiple projects can use the same convention, because the branch name declares which project it belongs to.
 
 **Log**
 
+### 2027-01-01: Persistence test
+**Plan (in my own words):**
+1. Download a podcast.
+2. Log in to Audiobookshelf.
+3. Upload the podcast.
+4. Delete the pod.
+5. Log back in to Audiobookshelf, and expect to find the podcast.
+**Did:**
+- Port-forward through the Service: `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005`
+- Logged in and uploaded the podcast.
+- Deleted the pod; the Deployment created a new one. Restarted the port-forward.
+**Result:** **The podcast is still there after the pod restart.** Played a small section of *Ali Baba and the 40 Bandits* in the browser.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** 1 PVC needs 1 PV of its own. You need a `kind: PersistentVolume` and a `kind: PersistentVolumeClaim`, and the deployment needs a StorageClass set.
+*(Explanation by Claude after Stage 2 was solved: `storageClassName` is set on the **PV and the PVC** (both `local-storage`, so they match); the Deployment only refers to the PVC by `claimName`.)*
+**Commit/PR:**
+
+### 2027-01-01: First real test with Flux suspended
+**Did:** Followed the *Recipe* (command reference), `storageClassName` still commented out:
+```
+$ flux suspend kustomization apps
+✔ kustomization suspended
+$ kubectl get kustomization apps -n flux-system -o jsonpath='{.spec.suspend}'
+true
+$ kubectl apply -k apps/staging/audiobookshelf/
+persistentvolume/audiobookshelf-pv created
+persistentvolumeclaim/audiobookshelf-audiobooks-pvc created
+persistentvolumeclaim/audiobookshelf-config-pvc created
+persistentvolumeclaim/audiobookshelf-metadata-pvc created
+persistentvolumeclaim/audiobookshelf-podcasts-pvc created
+deployment.apps/audiobookshelf-deployment configured
+
+$ kubectl get pods -n audiobookshelf
+NAME                                         READY   STATUS    RESTARTS   AGE
+audiobookshelf-deployment-557449655c-6jqh6   1/1     Running   0          12s
+
+$ kubectl get pv
+NAME                                       CAPACITY   RECLAIM POLICY   STATUS      CLAIM                                          STORAGECLASS
+audiobookshelf-pv                          15Gi       Delete           Available                                                  local-storage
+pvc-28688d5c-...                           5Gi        Delete           Bound       audiobookshelf/audiobookshelf-podcasts-pvc     local-path
+pvc-983d7787-...                           1Gi        Delete           Bound       audiobookshelf/audiobookshelf-config-pvc       local-path
+pvc-b6a0c98c-...                           5Gi        Delete           Bound       audiobookshelf/audiobookshelf-audiobooks-pvc   local-path
+pvc-b9eb7c75-...                           1Gi        Delete           Bound       audiobookshelf/audiobookshelf-metadata-pvc     local-path
+pvc-aac4740c-...                           1Gi        Delete           Bound       linkding/linkding-data-pvc                     local-path
+
+$ kubectl get pvc -n audiobookshelf
+NAME                            STATUS   VOLUME                                     CAPACITY   STORAGECLASS
+audiobookshelf-audiobooks-pvc   Bound    pvc-b6a0c98c-d069-49da-9999-04bab4fb192f   5Gi        local-path
+audiobookshelf-config-pvc       Bound    pvc-983d7787-363a-485a-a733-463cf8fd91d2   1Gi        local-path
+audiobookshelf-metadata-pvc     Bound    pvc-b9eb7c75-0d95-421a-bd3e-a2980f6c0660   1Gi        local-path
+audiobookshelf-podcasts-pvc     Bound    pvc-28688d5c-1977-4eed-8eef-ab61b77ed0f9   5Gi        local-path
+```
+(Columns trimmed.)
+**Result:** Pod `Running`. All 4 PVCs `Bound`, but to new `pvc-...` volumes with StorageClass `local-path`. My own `audiobookshelf-pv` (`local-storage`) is `Available`, with an empty CLAIM.
+**Failed (in my own words):** In `kubectl get pv` I see the `audiobookshelf-pv` I declared, and 4 `pvc-...` volumes generated because of the unset `storageClassName`, similar to linkding's. So my PVCs used the default StorageClass (`local-path`) instead of my PV.
+**Fix:** Set `storageClassName: ""` in all 4 PVCs in `storage.yaml`. Result of the next apply:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/
+namespace/audiobookshelf unchanged
+configmap/audiobookshelf-configmap unchanged
+service/audiobookshelf unchanged
+persistentvolume/audiobookshelf-pv unchanged
+deployment.apps/audiobookshelf-deployment unchanged
+Error from server (Invalid): error when applying patch: ... (trimmed) ...
+PersistentVolumeClaim "audiobookshelf-audiobooks-pvc" is invalid: spec: Forbidden: spec is immutable after creation except resources.requests and volumeAttributesClassName for bound claims
+-  "StorageClassName": "local-path",
++  "StorageClassName": "",
+```
+The existing PVCs can't be changed: they were created with `local-path` in the first test.
+Plan (in my own words): delete the 4 PVCs and apply again.
+`kubectl delete pvc ...` hangs on `Terminating`. In my own words: the pod still wants to use the PVC.
+Next (in my own words): I need to kill the pod first, by deleting the Deployment (recipe step 6).
+```
+$ kubectl delete deployments.apps -n audiobookshelf audiobookshelf-deployment
+deployment.apps "audiobookshelf-deployment" deleted from audiobookshelf namespace
+```
+The Deployment is gone, and so are the 4 PVCs.
+Applied again, keeping `storageClassName: ""` in all 4 PVCs and `storageClassName: local-storage` on the PV. In my own words: everything was created.
+```
+$ kubectl get pv
+NAME                                       CAPACITY   RECLAIM POLICY   STATUS      CLAIM                        STORAGECLASS
+audiobookshelf-pv                          15Gi       Delete           Available                                local-storage
+pvc-aac4740c-...                           1Gi        Delete           Bound       linkding/linkding-data-pvc   local-path
+
+$ kubectl get pvc -n audiobookshelf
+NAME                            STATUS    VOLUME   CAPACITY   STORAGECLASS
+audiobookshelf-audiobooks-pvc   Pending                                  
+audiobookshelf-config-pvc       Pending                                  
+audiobookshelf-metadata-pvc     Pending                                  
+audiobookshelf-podcasts-pvc     Pending                                  
+
+$ kubectl get pods -n audiobookshelf
+NAME                                         READY   STATUS    RESTARTS   AGE
+audiobookshelf-deployment-557449655c-8mms2   0/1     Pending   0          101s
+```
+**In my own words:** The PV is `Available`, which is good, but it's not bound. The PVCs are `Pending`: they're not connected to the PV. And the pod isn't launching: also `Pending`, 0/1 ready.
+```
+$ kubectl describe pvc audiobookshelf-config-pvc -n audiobookshelf
+...
+Events:
+  Type    Reason         Age                  From                         Message
+  Normal  FailedBinding  3s (x17 over 3m55s)  persistentvolume-controller  no persistent volumes available for this claim and no storage class is set
+```
+**Conclusion (in my own words):** If the class name isn't set, it will default to the default StorageClass. But I want `local-storage`, so I need to set that 4 times (in all 4 PVCs), matching the PV.
+Plan (in my own words): kill the pod, delete the PVCs and reapply (PVCs are immutable).
+Set `storageClassName: local-storage` in all 4 PVCs, deleted the Deployment and the PVCs, applied again. (Was too fast and didn't check after deleting the Deployment.)
+```
+$ kubectl get pv
+NAME                CAPACITY   RECLAIM POLICY   STATUS   CLAIM                                          STORAGECLASS
+audiobookshelf-pv   15Gi       Delete           Bound    audiobookshelf/audiobookshelf-audiobooks-pvc   local-storage
+pvc-aac4740c-...    1Gi        Delete           Bound    linkding/linkding-data-pvc                     local-path
+
+$ kubectl get pvc -n audiobookshelf
+NAME                            STATUS    VOLUME              CAPACITY   STORAGECLASS
+audiobookshelf-audiobooks-pvc   Bound     audiobookshelf-pv   15Gi       local-storage
+audiobookshelf-config-pvc       Pending                                  local-storage
+audiobookshelf-metadata-pvc     Pending                                  local-storage
+audiobookshelf-podcasts-pvc     Pending                                  local-storage
+
+$ kubectl get pods -n audiobookshelf
+audiobookshelf-deployment-557449655c-jfp6f   0/1     Pending   0          79s
+```
+**Result:** First real binding to my own PV: `audiobookshelf-audiobooks-pvc` ↔ `audiobookshelf-pv`. The other 3 PVCs are still `Pending`, and so is the pod.
+**Learned (in my own words):** There is only one volume created, but the claims need 4.
+**Plan (in my own words):** 4 PVs, one per folder under `/srv/k8s/audiobookshelf`. That seems like a lot of work.
+Added 3 more PVs to `storage.yaml`. The 4 PVs now (name, size, path as in the file), all with `storageClassName: local-storage`:
+
+| PV | Size | `local.path` |
+|---|---|---|
+| `audiobookshelf-config-pv` | 1Gi | `/svr/k8s/audiobookshelf/config/` |
+| `audiobookshelf-metadata-pv` | 1Gi | `/svr/k8s/audiobookshelf/metadata/` |
+| `audiobookshelf-audiobooks-pv` | 5Gi | `/svr/k8s/audiobookshelf/audiobooks/` |
+| `audiobookshelf-podcasts-pv` | 5Gi | `/svr/k8s/audiobookshelf/podcasts/` |
+
+**Failed:** Typo in all 4 paths: `/svr/...` instead of `/srv/...` (compared with my *Folder naming* decision from 2026-12-24).
+**Fix:** Changed `/svr` to `/srv` in all 4 PVs (after first forgetting to save the file: `:w`, or `:x` to save and close). Deleted the Deployment and the PVCs, then applied:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/
+persistentvolume/audiobookshelf-audiobooks-pv created
+persistentvolume/audiobookshelf-config-pv created
+persistentvolume/audiobookshelf-metadata-pv created
+persistentvolume/audiobookshelf-podcasts-pv created
+persistentvolumeclaim/audiobookshelf-audiobooks-pvc created
+persistentvolumeclaim/audiobookshelf-config-pvc created
+persistentvolumeclaim/audiobookshelf-metadata-pvc created
+persistentvolumeclaim/audiobookshelf-podcasts-pvc created
+deployment.apps/audiobookshelf-deployment created
+
+$ kubectl get pv
+NAME                           CAPACITY   RECLAIM POLICY   STATUS   CLAIM                                          STORAGECLASS    AGE
+audiobookshelf-audiobooks-pv   5Gi        Delete           Bound    audiobookshelf/audiobookshelf-audiobooks-pvc   local-storage   26s
+audiobookshelf-config-pv       1Gi        Delete           Bound    audiobookshelf/audiobookshelf-config-pvc       local-storage   26s
+audiobookshelf-metadata-pv     1Gi        Delete           Bound    audiobookshelf/audiobookshelf-metadata-pvc     local-storage   26s
+audiobookshelf-podcasts-pv     5Gi        Delete           Bound    audiobookshelf/audiobookshelf-podcasts-pvc     local-storage   26s
+audiobookshelf-pv              15Gi       Delete           Failed   audiobookshelf/audiobookshelf-audiobooks-pvc   local-storage   118m
+pvc-aac4740c-...               1Gi        Delete           Bound    linkding/linkding-data-pvc                     local-path      17d
+
+$ kubectl get pvc -n audiobookshelf
+NAME                            STATUS   VOLUME                         CAPACITY   STORAGECLASS
+audiobookshelf-audiobooks-pvc   Bound    audiobookshelf-audiobooks-pv   5Gi        local-storage
+audiobookshelf-config-pvc       Bound    audiobookshelf-config-pv       1Gi        local-storage
+audiobookshelf-metadata-pvc     Bound    audiobookshelf-metadata-pv     1Gi        local-storage
+audiobookshelf-podcasts-pvc     Bound    audiobookshelf-podcasts-pv     5Gi        local-storage
+
+$ kubectl get pods -n audiobookshelf
+audiobookshelf-deployment-557449655c-sf7gn   0/1     ContainerCreating   0          112s
+```
+**Result (in my own words):** This looks a lot better. **All 4 PVCs are `Bound`, each to its own PV.** I noticed the old `audiobookshelf-pv` (age 118m) is still there, now `Failed`. The Deployment is still `ContainerCreating`.
+```
+$ kubectl describe pod -n audiobookshelf audiobookshelf-deployment-557449655c-sf7gn
+...
+Warning  FailedMount  kubelet  MountVolume.NewMounter initialization failed for volume "audiobookshelf-metadata-pv" : path "/srv/k8s/audiobookshelf/metadata/" does not exist
+Warning  FailedMount  kubelet  MountVolume.NewMounter initialization failed for volume "audiobookshelf-podcasts-pv" : path "/srv/k8s/audiobookshelf/podcasts/" does not exist
+Warning  FailedMount  kubelet  MountVolume.NewMounter initialization failed for volume "audiobookshelf-config-pv" : path "/srv/k8s/audiobookshelf/config/" does not exist
+Warning  FailedMount  kubelet  MountVolume.NewMounter initialization failed for volume "audiobookshelf-audiobooks-pv" : path "/srv/k8s/audiobookshelf/audiobooks/" does not exist
+```
+**In my own words:** I declared where the path on the server should be claimed, but it did not exist yet. I was under the impression the Deployment would create the folders.
+**Fix:** Created the 4 folders on prodesk01 myself (with a `local` PV, I'm the provisioner). First set up SSH to the node (separate key `~/.ssh/id_homelab`, added with `kubectl debug node/prodesk01`; `ssh prodesk01`), then on prodesk01:
+```
+sudo mkdir -p /srv/k8s/audiobookshelf/{config,metadata,audiobooks,podcasts}
+```
+Removed the old `Failed` PV (`audiobookshelf-pv`). Result:
+```
+$ kubectl get pods -n audiobookshelf
+NAME                                         READY   STATUS    RESTARTS   AGE
+audiobookshelf-deployment-557449655c-sf7gn   1/1     Running   0          26m
+
+$ kubectl get pv
+NAME                           CAPACITY   STATUS   CLAIM                                          STORAGECLASS
+audiobookshelf-audiobooks-pv   5Gi        Bound    audiobookshelf/audiobookshelf-audiobooks-pvc   local-storage
+audiobookshelf-config-pv       1Gi        Bound    audiobookshelf/audiobookshelf-config-pvc       local-storage
+audiobookshelf-metadata-pv     1Gi        Bound    audiobookshelf/audiobookshelf-metadata-pvc     local-storage
+audiobookshelf-podcasts-pv     5Gi        Bound    audiobookshelf/audiobookshelf-podcasts-pvc     local-storage
+pvc-aac4740c-...               1Gi        Bound    linkding/linkding-data-pvc                     local-path
+
+$ kubectl get pvc -n audiobookshelf
+NAME                            STATUS   VOLUME                         CAPACITY   STORAGECLASS
+audiobookshelf-audiobooks-pvc   Bound    audiobookshelf-audiobooks-pv   5Gi        local-storage
+audiobookshelf-config-pvc       Bound    audiobookshelf-config-pv       1Gi        local-storage
+audiobookshelf-metadata-pvc     Bound    audiobookshelf-metadata-pv     1Gi        local-storage
+audiobookshelf-podcasts-pvc     Bound    audiobookshelf-podcasts-pv     5Gi        local-storage
+```
+**Pod `Running` 1/1, all 4 PVCs `Bound` to my own 4 PVs on `/srv/k8s/audiobookshelf/`.** (Flux still suspended.)
+**Failed (check against the Audiobookshelf docs):** Compared my `mountPath` lines with the right side of the `:` in the Docker snippet. In my own words: `mountPath` is `/app/config`, but it should be `/config` (same for metadata, audiobooks, podcasts). The `/app/...` paths came from my renaming on 2026-12-31.
+**Learned (in my own words):** Somewhere the `/app/...` style snuck in from linkding (its data path is `/etc/linkding/data`), but Audiobookshelf needs `/config` etc. *(Claude: the `mountPath` isn't a naming convention you choose; it's where the **app** expects its data, so it comes from the app's own docs. Same lesson as `PORT` in Stage 1.)*
+**Fix:** Changed the 4 `mountPath` lines back to `/config`, `/metadata`, `/audiobooks`, `/podcasts` in `deployment.yaml`. Deleted the pod; with `replicas: 1` the Deployment recreated it.
+But the new pod still had the old paths: I hadn't applied the change first.
+```
+$ kubectl describe pod -n audiobookshelf audiobookshelf-deployment-557449655c-6qxjm | grep -A6 Mounts
+    Mounts:
+      /app/audiobooks from audiobookshelf-audiobooks-pvc (rw)
+      /app/config from audiobookshelf-config-pvc (rw)
+      /app/metadata from audiobookshelf-metadata-pvc (rw)
+      /app/podcasts from audiobookshelf-podcasts-pvc (rw)
+```
+A recreated pod is built from the Deployment **in the cluster**, not from the file on disk. Next: `kubectl apply -k` first.
+Applied, Kubernetes replaced the pod by itself (new ReplicaSet `668db75cbf`):
+```
+$ kubectl describe pod -n audiobookshelf audiobookshelf-deployment-668db75cbf-fm6z2 | grep -A6 Mounts
+    Mounts:
+      /audiobooks from audiobookshelf-audiobooks-pvc (rw)
+      /config from audiobookshelf-config-pvc (rw)
+      /metadata from audiobookshelf-metadata-pvc (rw)
+      /podcasts from audiobookshelf-podcasts-pvc (rw)
+```
+Pod `Running`, `Ready: True`, `Restart Count: 0`, on `prodesk01`. **Mount paths now match the Audiobookshelf docs.**
+(Placeholder gotcha again: `<new-pod-name>` typed literally gives a bash syntax error; `<` and `>` are special in bash.)
+**Learned:**
+**Commit/PR:**
+**State:** Flux `apps` is **suspended**.
+
+### 2027-01-01: Drafted the PersistentVolume
+**Did:** Added a `kind: PersistentVolume` to `storage.yaml`, after a `---` below the last PVC. Based on the `local` example in the docs:
+- `metadata.name: audiobookshelf-pv`
+- `capacity.storage: 15Gi`, `volumeMode: Filesystem`, `accessModes: ReadWriteOnce`
+- `persistentVolumeReclaimPolicy: Delete`, `storageClassName: local-storage`
+- `local.path: /svr/k8s/audiobookshelf/`
+- `nodeAffinity`: `kubernetes.io/hostname` `In` `prodesk01`
+- Next, in my own words: I need to set `storageClassName`. It's still commented out (in the config PVC), but I need to set it to `""`.
+- `deployment.yaml`: removed the `hostPath` and `path:` lines from all 4 `volumes` entries. In my own words: now it only declares 1 type there.
+- Still thinking about `storageClassName`.
+**Result:** Dry run passes:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+persistentvolume/audiobookshelf-pv created (server dry run)
+persistentvolumeclaim/audiobookshelf-audiobooks-pvc created (server dry run)
+persistentvolumeclaim/audiobookshelf-config-pvc created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata-pvc created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts-pvc created (server dry run)
+deployment.apps/audiobookshelf-deployment configured (server dry run)
+```
+Namespace, ConfigMap and Service `configured`, only the usual `last-applied-configuration` warnings. The `more than 1 volume type` error is gone.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** Storage is used in 3 places: declare the PV, declare the PVC, and in the Deployment bind the PV to the PVC.
+**Commit/PR:**
+
+### 2027-01-01: My picture of PV, PVC and volumeMounts
+**Did:** Went over my notes from giving linkding persistent storage: a lot of similarities with Audiobookshelf.
+**Result (my picture, in my own words):**
+- The PVC is declared in `storage.yaml`.
+- The PV is declared in `deployment.yaml` at `spec.volumes`.
+- I think they're linked together at the container level, in `volumeMounts`. I was under the impression that the PVC, the volume and the connection between them happen there.
+- Noticed: linkding's `mountPath` is `/etc/linkding/data`. With Audiobookshelf I've applied a newer naming convention (`/app/<folder>`).
+- I have not declared a `kind: PersistentVolume` yet. But neither have I in linkding, and there it works with just a `storage.yaml` of kind PVC and a `deployment.yaml` of kind Deployment.
+  - Open question: if there's no PV in my files, where does linkding's data end up on the server?
+  - Looked it up in the cluster:
+    ```
+    $ kubectl get pvc -n linkding
+    NAME                STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   AGE
+    linkding-data-pvc   Bound    pvc-aac4740c-a929-4029-b224-df369304af98   1Gi        RWO            local-path     17d
+
+    $ kubectl get storageclasses.storage.k8s.io
+    NAME                   PROVISIONER             RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION   AGE
+    local-path (default)   rancher.io/local-path   Delete          WaitForFirstConsumer   false                  40d
+    ```
+    Typos on the way: `-O wide` (flag is lowercase `-o`) and `-A wide` (kubectl reads `wide` as a resource name; needs `-A -o wide`).
+  - The PV behind linkding's PVC:
+    ```
+    $ kubectl describe pv pvc-aac4740c-a929-4029-b224-df369304af98
+    Annotations:       local.path.provisioner/selected-node: prodesk01
+                       pv.kubernetes.io/provisioned-by: rancher.io/local-path
+    StorageClass:      local-path
+    Status:            Bound
+    Claim:             linkding/linkding-data-pvc
+    Reclaim Policy:    Delete
+    Access Modes:      RWO
+    VolumeMode:        Filesystem
+    Capacity:          1Gi
+    Node Affinity:     kubernetes.io/hostname in [prodesk01]
+    Source:
+        Type:  LocalVolume (a persistent volume backed by local storage on a node)
+        Path:  /var/lib/rancher/k3s/storage/pvc-aac4740c-a929-4029-b224-df369304af98_linkding_linkding-data-pvc
+    ```
+    My first read (in my own words): the path `/var/lib/rancher` looks like it lives inside a folder inside Rancher, but not in a specific declared folder in the node's filesystem?
+    - *Note from Claude: `/var/lib/rancher/k3s/` is a normal folder on the node's disk (prodesk01), where k3s keeps its data.*
+    - **In my own words:** Rancher itself provisioned it (`provisioned-by: rancher.io/local-path`). I've never set a `storageClass` in my config. Up until now that was a deliberate choice, following my notes and the setup from earlier modules.
+    - **Decision (in my own words):** `local-path` is what it would default to with the current config. But I want to declare myself where it needs to go (`/srv/k8s/audiobookshelf/<pvc>`).
+  - Found in the docs: [Volumes → local](https://kubernetes.io/docs/concepts/storage/volumes/#local). Key lines:
+    > Local volumes can only be used as a statically created PersistentVolume. Dynamic provisioning is not supported.
+
+    > You must set a PersistentVolume nodeAffinity when using local volumes.
+
+    > When using local volumes, it is recommended to create a StorageClass with volumeBindingMode set to WaitForFirstConsumer.
+
+    > The local PersistentVolume requires manual cleanup and deletion by the user if the external static provisioner is not used to manage the volume lifecycle.
+
+    The example is a `kind: PersistentVolume` with `volumeMode: Filesystem`, `storageClassName: local-storage`, `local: path: /mnt/disks/ssd1` and a `nodeAffinity` on `kubernetes.io/hostname`.
+  - **My plan (in my own words):**
+    - I need a `kind: PersistentVolume`.
+    - I can choose to declare it in a `pv.yaml`, but I could also add it to `storage.yaml`: under the last PVC, after a new `---` line.
+    - There I declare `spec` → `local` → `path: /srv/k8s/audiobookshelf/audiobooks` etc.
+    - Remove the `hostPath` lines from `deployment.yaml`, because the files are stored locally.
+    - The pod may never move to another server in the cluster, and needs to be bound to `prodesk01`.
+    - Next: draft the `kind: PersistentVolume`.
+  - For the `nodeAffinity`, looked up the node's labels:
+    ```
+    $ kubectl get nodes --show-labels
+    NAME        STATUS   ROLES           AGE   VERSION        LABELS
+    prodesk01   Ready    control-plane   40d   v1.37.2+k3s1   beta.kubernetes.io/arch=amd64,beta.kubernetes.io/instance-type=k3s,beta.kubernetes.io/os=linux,kubernetes.io/arch=amd64,kubernetes.io/hostname=prodesk01,kubernetes.io/os=linux,node-role.kubernetes.io/control-plane=true,node.kubernetes.io/instance-type=k3s
+    ```
+    Question: do I need everything under LABELS? Which `key` and `values` go in `matchExpressions`? *(Claude explained the `key=value`, comma-separated format.)*
+    **Pivotal discovery (in my own words):** In the docs example the key is `kubernetes.io/hostname`, and I can leave that as it is. For the value I should take `prodesk01`. *(Same label k3s used for linkding's PV: `Node Affinity: kubernetes.io/hostname in [prodesk01]`; link added by Claude.)*
+**Failed:**
+**Fix:**
+**Learned:**
+**Commit/PR:**
+
+### 2026-12-31: Working on `may not specify more than 1 volume type`
+**Did:** Reading [Volumes](https://kubernetes.io/docs/concepts/storage/volumes/) (Concepts → Storage) to understand the error:
+- *hostPath volume types*: "In addition to the required path property, you can optionally specify a type for a hostPath volume."
+- *local*: "A local volume represents a mounted local storage device such as a disk, partition or directory."
+**Result:** Understood the error. Each of my 4 `volumes` entries gives 2 volume types: `persistentVolumeClaim` (`claimName`) and `hostPath` (`path`). Only 1 is allowed per entry.
+**Failed:**
+**Fix:**
+**Learned:** "Volume type" in the error = the kind of volume (`persistentVolumeClaim`, `hostPath`, `local`, `configMap`, …), checked per entry in `volumes` (`volumes[0]`, `[1]`, …). Not the same as the optional `type:` field under `hostPath`. *(Term explained by Claude; counting the 2 types per entry was my own conclusion.)*
+**Next idea:** Where can the server path go instead? Back to [Persistent Volumes → Raw Block Volume Support](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#raw-block-volume-support) (the example from the KubeCraft module): it shows 3 manifests, a `PersistentVolume`, a `PersistentVolumeClaim` and a `Pod`. I think the answer should be in here.
+**Commit/PR:**
+
+### 2026-12-31: Renamed PVCs, new mount paths, storageClassName note
+**Did:** Changes after studying PV/PVC (v2 note):
+- `storage.yaml`:
+  - Renamed the 4 PVCs with a `-pvc` suffix: `audiobookshelf-config-pvc`, `audiobookshelf-metadata-pvc`, `audiobookshelf-audiobooks-pvc`, `audiobookshelf-podcasts-pvc`.
+  - New comment on the config PVC: `# PVC, points to claimName, mounted at '- mountPath: /app/<folder-name>`.
+  - Added a commented-out line under `accessModes` in the config PVC: `# storageClassName: ""` with the note *Empty string must be explicitly set otherwise default StorageClass will be set.*
+- `deployment.yaml`:
+  - `volumeMounts`: `mountPath` changed from `/config`, `/metadata`, `/audiobooks`, `/podcasts` to `/app/config`, `/app/metadata`, `/app/audiobooks`, `/app/podcasts`; `name` now with the `-pvc` suffix.
+  - `volumes`: `name` and `claimName` now with the `-pvc` suffix. Removed the `# this is the receiving end ...` comment from 3 of the 4 volumes (kept on config). `hostPath` blocks unchanged.
+**Why (in my own words):** I changed the names in an effort to specify more what the name/function is. It's still a bit vague, or at least it's not muscle memory yet.
+**Result:** Dry run with the `-pvc` names: the 4 PVCs pass (`audiobookshelf-*-pvc created (server dry run)`). The Deployment has the same errors as in Dry run 4 (`may not specify more than 1 volume type` for all 4 volumes, plus `volumeMounts[...].name: Not found`), now with the `-pvc` names.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** The name under `volumes` → `name` (e.g. `appname_folder-1-pvc`) is arbitrary. But on the container level, that arbitrary name needs to be copied to match the source in `spec.volumes` → `persistentVolumeClaim` → `claimName: <arbitrary>`.
+**Learned, refined (in my own words):** In `deployment.yaml`, `spec.volumes` → `name` can be arbitrary. `spec.containers` → `volumeMounts` → `name` must be an exact copy of that arbitrary name.
+Also: `metadata.name` in `storage.yaml` needs to exactly follow the arbitrary name as well.
+**My model so far (in my own words, to test):** The only arbitrary one, the origin, is in `deployment.yaml` and is declared at pod level, under `volumes` → `name`. The PV name (the name under `volumes` → `name`) is arbitrary, and everything else belonging to that PV name needs to copy/link the PV name.
+  - Test: give `volumes` → `name` (and `volumeMounts` → `name`) a different name than the PVC, e.g. `config-vol`, and run the dry run. If my model is right, `claimName` and `metadata.name` then have to change to `config-vol` too.
+**Commit/PR:**
+
+### 2026-12-31: Studied PV and PVC again
+**Did:**
+- Watched a module on PV and PVC in the KubeCraft resources.
+- Went over [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) again, looking at *Raw Block Device path in container*, which was used in the KubeCraft module.
+- Wrote a new note on storage: Obsidian `Kubernetes OS/05-02 - Persistent Storage -v2` (v1: `05-02 Persistent Storage`).
+**Result:** v2 is easier to read compared to v1. Still not completely happy with the layout.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** In my example I tried to mark which parts of the structure need to be an exact copy of a path or name, and at what level (indentation) the volume is declared and at what level the PVC is declared.
+**Commit/PR:**
+
+### 2026-12-24: Dry run 4: hostPath for the server path
+**Did:** Added `hostPath` to declare the server path, then ran the dry run. In the applied config it shows up in `volumes`, next to `name` and `persistentVolumeClaim`:
+```
+"volumes":[{"hostPath":"/srv/k8s/audiobookshelf/config","name":"audiobookshelf-config","persistentVolumeClaim":{"claimName":"audiobookshelf-config"}}, ... (same for metadata, audiobooks, podcasts)
+```
+Dry run output (long JSON trimmed):
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts created (server dry run)
+The request is invalid: patch: Invalid value: "map[...]": cannot restore struct from: string
+```
+**Result:** PVCs still pass. The Deployment is invalid again since adding `hostPath`.
+**Failed:** I wrote the path on the same line: `hostPath: /srv/k8s/audiobookshelf/config`. Kubernetes expected a block under `hostPath:` and got a single value (`cannot restore struct from: string`).
+**Fix:** Compared with the example on [Volumes → hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath) (docs page pointed to by Claude). In my own words: `hostPath:` needs to be followed one line below by `path: /actual/path`. Result: the `cannot restore struct` error is gone; a new error appeared:
+```
+The Deployment "audiobookshelf-deployment" is invalid:
+* spec.template.spec.volumes[0].persistentVolumeClaim: Forbidden: may not specify more than 1 volume type
+  (same for volumes[1], [2], [3])
+* spec.template.spec.containers[0].volumeMounts[0].name: Not found: "audiobookshelf-config"
+  (same for metadata, audiobooks, podcasts)
+```
+Each volume now has both `persistentVolumeClaim` and `hostPath`.
+**Learned:**
+**Commit/PR:**
+
+### 2026-12-24: Dry run 3: volumeMounts names not found
+**Did:** Dry run after the three fixes from Dry run 2:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+namespace/audiobookshelf configured (server dry run)
+configmap/audiobookshelf-configmap configured (server dry run)
+service/audiobookshelf configured (server dry run)
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts created (server dry run)
+The Deployment "audiobookshelf-deployment" is invalid:
+* spec.template.spec.containers[0].volumeMounts[0].name: Not found: "config"
+* spec.template.spec.containers[0].volumeMounts[1].name: Not found: "metadata"
+* spec.template.spec.containers[0].volumeMounts[2].name: Not found: "audiobooks"
+* spec.template.spec.containers[0].volumeMounts[3].name: Not found: "podcasts"
+```
+Plus the usual harmless `last-applied-configuration` warnings.
+**Result:** All 4 PVCs pass the dry run. The Deployment is still invalid: 4 `volumeMounts` names not found.
+**Failed:**
+**Fix:** Attempt 1: switched the order of `volumes` and `volumeMounts` in `deployment.yaml`. My idea: maybe one needs to be declared before the other. Result: same error, so the order is not the cause.
+Attempt 2: compared my file with the example on [Configure a Pod to Use a PersistentVolume for Storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/) (docs page pointed to by Claude). Found it, in my own words: the volume name did not match the claim name. Result: **dry run passes.**
+```
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+persistentvolumeclaim/audiobookshelf-podcasts created (server dry run)
+deployment.apps/audiobookshelf-deployment configured (server dry run)
+```
+Namespace, ConfigMap and Service `configured (server dry run)`, only the usual `last-applied-configuration` warnings. No errors.
+**Learned (in my own words):** I need to work out a template for this, colour-coded, with arrows pointing from A to B. I'm still not grasping the concept well enough, and my visual brain needs a little more to 'see' the errors. Also, this is the kind of thing that will grow with experience.
+**Commit/PR:**
+
+### 2026-12-24: Dry run 2: PVC quantity and Deployment fields
+**Did:** Ran the dry run again after fixing the hidden spaces and the missing `apiVersion: v1`:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+namespace/audiobookshelf configured (server dry run)
+configmap/audiobookshelf-configmap configured (server dry run)
+service/audiobookshelf configured (server dry run)
+persistentvolumeclaim/audiobookshelf-audiobooks created (server dry run)
+persistentvolumeclaim/audiobookshelf-config created (server dry run)
+persistentvolumeclaim/audiobookshelf-metadata created (server dry run)
+Error from server (BadRequest): error when creating "apps/staging/audiobookshelf/": PersistentVolumeClaim in version "v1" cannot be handled as a PersistentVolumeClaim: unable to parse quantity's suffix
+Error from server (Invalid): error when applying patch: ... (long JSON of the Deployment, trimmed) ...
+strict decoding error: unknown field "spec.template.spec.volumes[0].persistentVoumeClaim", unknown field "spec.template.spec.volumes[1].persistentVoumeClaim", unknown field "spec.template.spec.volumes[2].persistentVoumeClaim", unknown field "spec.template.spec.volumes[3].persistentVoumeClaim"
+```
+Plus the `last-applied-configuration` warnings for the namespace, ConfigMap, Service and Deployment (the harmless warning already seen in Stage 1).
+**Result:** The error got bigger. `storage.yaml` is now read, and 3 PVCs pass the dry run. Two errors left: one from a PersistentVolumeClaim, one from the Deployment.
+**Failed:** Typo in `deployment.yaml`: `persistentVoumeClaim` instead of `persistentVolumeClaim` (the `unknown field` error, once for each of the 4 volumes).
+**Fix:** Corrected it to `persistentVolumeClaim` in `deployment.yaml`.
+**Failed (2):** Next dry run: the `unknown field` errors were gone, the PVC error was still there:
+```
+Error from server (BadRequest): error when creating "apps/staging/audiobookshelf/": PersistentVolumeClaim in version "v1" cannot be handled as a PersistentVolumeClaim: unable to parse quantity's suffix
+```
+Cause: a typo in `storage.yaml`: `storage: 5Gik`.
+**Fix (2):** `storage: 5Gik` should be `storage: 5Gi`. Corrected it.
+**Failed (3):** In the `volumeMounts` of `deployment.yaml` I had `mountPath` and `name` mixed up: `mountPath: config` and `name: /config` (same for the other 3 volumes).
+**Fix (3):** In my own words: the `/` needs to be on the path (`mountPath: /config`) and not in the name.
+**Learned:**
+**Commit/PR:**
+
+### 2026-12-24: Dry run: storage.yaml malformed
+**Did:** Dry run after adding `storage.yaml` to the kustomization:
+```
+$ kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server
+error: accumulating resources: accumulation err='accumulating resources from '../../base/audiobookshelf/': '/home/pim/lab-cluster/apps/base/audiobookshelf' must resolve to a file': recursed accumulation of path '/home/pim/lab-cluster/apps/base/audiobookshelf': accumulating resources: accumulating resources from 'storage.yaml': MalformedYAMLError: yaml: line 8: could not find expected ':' in File: storage.yaml
+```
+**Result:** Failed before anything reached the cluster.
+**Failed:** There were hidden spaces in `storage.yaml` that showed up with `cat -An` as `M-BM-`. They came in through copy-paste from a Google result.
+**Fix:** Replaced the hidden spaces with normal spaces.
+**Failed (2):** The sections for PVC 2, 3 and 4 were missing `apiVersion: v1`, which gave an error.
+**Fix (2):** Added `apiVersion: v1` to each of those sections.
+**Learned (in my own words):** I should learn better vim commands to help with copy-paste.
+With `---`, apparently each section is treated as a new file, and hence `apiVersion: v1` needs to be on line 1 of each section. *(In my own words.)*
+`M-BM-` is how `cat -A` shows a non-breaking space (bytes `C2 A0`): it looks like a space, but YAML doesn't treat it as one. *(Explanation by Claude after it was fixed.)*
+**Commit/PR:**
+
+### 2026-12-24: First draft of storage.yaml and volumes in deployment.yaml
+**Did:** Drafted `storage.yaml` (the PVCs) and the volume part of `deployment.yaml`. I was stuck on how to point from storage to the deployment, and how to list multiple PVCs. I had a hard time reading from the docs how to do this, so I looked up an example. I think I have the formatting right now.
+**Result:** Draft, not tested yet. Committed and pushed to the work branch (`70488c4`).
+**Failed:** Forgot to add `storage.yaml` to `kustomization.yaml` (noticed it myself after the push).
+**Fix:** Added `storage.yaml` to `resources` in `apps/base/audiobookshelf/kustomization.yaml`. Kustomize now reads it (see the dry run below).
+**Learned (in my own words):** It's a process that I still find a bit complicated, but having made this draft, it starts to make a little sense how it connects.
+**Commit/PR:** `70488c4`
+
+### 2026-12-24: Kubernetes docs: Persistent Volumes
+**Did:** Read [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Concepts → Storage). Picked two sections as templates:
+- *Pod specification adding Raw Block Device path in container*: take some of the code and add it to `deployment.yaml`.
+- *Reserving a PersistentVolume*: to build `storage.yaml`.
+**Result:** Not written yet.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** This is knowledge carrying over from my notes, referring to the official docs. The concept I'm applying is from the notes I've made. The experience of finding what I need in the docs is still hard: reading and understanding all the options being offered.
+**Commit/PR:**
+
+### 2026-12-24: Audiobookshelf docs: suggested volumes
+**Did:** Looked up the volumes in the Audiobookshelf Docker install docs ([Install: Docker](https://audiobookshelf.org/docs/documentation/install/docker)):
+```yaml
+volumes:
+  # These volumes are needed to keep your library persistent
+  # and allow media to be accessed by the ABS server.
+  - </path/to/config>:/config
+  - </path/to/metadata>:/metadata
+  # The path to the left of the colon is the path on your computer,
+  # and the path to the right of the colon is where the data is
+  # available to ABS in Docker. You can change these lines freely
+  # or add additional mounts for additional libraries.
+  - </path/to/audiobooks>:/audiobooks
+  - </path/to/podcasts>:/podcasts
+```
+**Result:** The docs suggest 4 volumes: `/config`, `/metadata`, `/audiobooks`, `/podcasts`. Storage layout and open questions: see *Design / thoughts* above.
+**Failed:**
+**Fix:**
+**Learned:** In `<left>:<right>`, the left side is the path on the server (my side), the right side is the path inside the pod.
+**Commit/PR:**
+
+### 2026-12-24: Work branch for Stage 2
+**Did:** Checked which branch I was on, then created a work branch and switched to it:
+```
+$ git branch --show-current
+main
+$ git switch -c wip/audiobookshelf-stage2-storage
+Switched to a new branch 'wip/audiobookshelf-stage2-storage'
+```
+**Result:** Working on `wip/audiobookshelf-stage2-storage`. Flux only deploys `main`, so nothing on this branch reaches the cluster until I merge.
+**Failed:**
+**Fix:**
+**Learned:**
+**Commit/PR:**
+
 **Proof it's done**
+
+**Stage 2: what I learned**
+- **In my own words:** 1 PVC needs 1 PV of its own. You need a `kind: PersistentVolume` and a `kind: PersistentVolumeClaim`, and the deployment needs a StorageClass set. *(Claude: `storageClassName` goes on the PV and the PVC; the Deployment refers to the PVC by `claimName`.)*
+
+**Storage** (2027-01-01, applied from `wip/audiobookshelf-stage2-storage` with Flux suspended):
+```
+$ kubectl get pv
+NAME                           CAPACITY   STATUS   CLAIM                                          STORAGECLASS
+audiobookshelf-audiobooks-pv   5Gi        Bound    audiobookshelf/audiobookshelf-audiobooks-pvc   local-storage
+audiobookshelf-config-pv       1Gi        Bound    audiobookshelf/audiobookshelf-config-pvc       local-storage
+audiobookshelf-metadata-pv     1Gi        Bound    audiobookshelf/audiobookshelf-metadata-pvc     local-storage
+audiobookshelf-podcasts-pv     5Gi        Bound    audiobookshelf/audiobookshelf-podcasts-pvc     local-storage
+
+$ kubectl describe pod -n audiobookshelf audiobookshelf-deployment-668db75cbf-fm6z2 | grep -A6 Mounts
+    Mounts:
+      /audiobooks from audiobookshelf-audiobooks-pvc (rw)
+      /config from audiobookshelf-config-pvc (rw)
+      /metadata from audiobookshelf-metadata-pvc (rw)
+      /podcasts from audiobookshelf-podcasts-pvc (rw)
+```
+
+**Persistence** (2027-01-01): uploaded a podcast through `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005`, deleted the pod, logged back in on the new pod: the podcast was still there and played (*Ali Baba and the 40 Bandits*).
+
+**GitOps:** still to do: merge `wip/audiobookshelf-stage2-storage` into `main`, `flux resume kustomization apps`.
 
 ---
 
@@ -420,6 +1004,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 | `kubectl get pods -n <ns>` (m) | Pods, status, restarts, age |
 | `kubectl get pods -n <ns> --sort-by=.metadata.creationTimestamp` (c) | Pods sorted by age |
 | `kubectl describe pod -n <ns> <pod>` (m) | Image, ports, env, mounts, events |
+| `kubectl describe pod -n <ns> <pod> \| grep -A6 Mounts` (c) | Which paths the running pod really mounts |
 | `kubectl get all -n <ns>` (c) | Everything in a namespace |
 | `kubectl get events -n <ns> --sort-by=.lastTimestamp` (c) | What happened, in order |
 | `kubectl logs -n <ns> <pod>` (c) | App output |
@@ -428,6 +1013,15 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 | `kubectl get <resource> <name> -n <ns> -o yaml` (c) | Object as the cluster stored it (incl. defaults) |
 | `kubectl get pod -n <ns> <pod> --template='{{(index (index .spec.containers 0).ports 0).containerPort}}'` (d) | Declared containerPort |
 | `kubectl explain deployment.spec.template.spec.containers` (c) | Field docs in the terminal |
+| `kubectl get pvc -A -o wide` (c) | PVCs in all namespaces, with their volume and StorageClass |
+| `kubectl get pv` (c) | PersistentVolumes (cluster-wide, no namespace) |
+| `kubectl describe pv <name>` (c) | Details of a PV, including where the data lives |
+| `kubectl get storageclass` (c) | StorageClasses and which one is the default |
+| `kubectl describe pvc <name> -n <ns>` (c) | Details and **Events** of a PVC: why it's `Pending` |
+| `kubectl delete pv <name>` (c) | Remove a PV (cluster-wide, no `-n`) |
+| `kubectl get nodes --show-labels` (m) | Nodes and their labels (`key=value`, comma-separated) |
+| `cat -An <file>` (m) | Shows hidden characters and line numbers (`M-BM-` = non-breaking space, `$` = end of line) |
+| `sudo mkdir -p /srv/k8s/<app>/{a,b,c}` (m) | On the node: create several folders at once (`-p` also creates the parents, `{}` = one folder per name) |
 
 **Inside the container**
 | Command | What it shows |
@@ -460,6 +1054,16 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 | `kubectl rollout status deployment/<name> -n <ns>` (c) | Wait for the new pod |
 | `kubectl rollout restart deployment/<name> -n <ns>` (c) | Fresh pod without changing config |
 
+**Recipe: test a branch in the real cluster, without Git/Flux** *(method from Stage 1, suggested by Claude)*
+1. `flux suspend kustomization apps` (c): Flux stops syncing `apps/` from `main`.
+2. `kubectl get kustomization apps -n flux-system -o jsonpath='{.spec.suspend}'` (c): check it says `true`. *Stage 1 gotcha 1: if Flux isn't suspended, it re-applies `main` and undoes the test.*
+3. `kubectl apply -k apps/staging/audiobookshelf/ --dry-run=server` (c): last check.
+4. `kubectl apply -k apps/staging/audiobookshelf/` : apply the branch version for real.
+5. Check the result (e.g. `kubectl get pv`, `kubectl get pvc -n <ns>`, `kubectl get pods -n <ns>`).
+6. If fields were removed compared to `main`: `kubectl delete deployment <name> -n <ns>` + `apply -k` again (c). *Stage 1 gotcha 2: `apply` merges, it doesn't remove fields Flux set.*
+7. When done: merge into `main` and push, then `flux resume kustomization apps` (c). Or resume without merging: the cluster goes back to `main`.
+   - ⚠️ `apps` has `prune: true` (`clusters/staging/apps.yaml`): on resume, Flux **deletes** objects that aren't in `main` (e.g. a PV/PVCs that only exist on the branch), and the data that goes with them depends on their reclaim policy.
+
 **Flux** *(not available in the CKA)*
 | Command | What it does |
 |---|---|
@@ -480,11 +1084,13 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 **Stage 1: done** (2026-12-21). Merged into `main` (`62ff950`), Flux resumed, `apps` Ready True. Deployed through GitOps.
 
 **Stage 2: persistent volumes**
-- [ ] Look up the volumes the Audiobookshelf docs suggest
-- [ ] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
-- [ ] Design per volume: what it holds, size, where it mounts
-- [ ] Work on a new branch (e.g. `wip/stage2-storage`), test with Flux suspended, merge when it works
-- [ ] Proof: audiobooks and config survive a pod restart
+- **Where I left off (2027-01-01, afternoon):** 4 `local` PVs (one per folder, `/srv/k8s/audiobookshelf/<folder>` on `prodesk01`, folders created by hand), 4 PVCs with `storageClassName: local-storage`, all `Bound`. Pod `Running` with mounts `/config`, `/metadata`, `/audiobooks`, `/podcasts`. **Flux `apps` still suspended.** Next: persistence test (put data in, restart the pod, check in the app and on prodesk01), then merge to `main` and resume Flux.
+- [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
+- [x] Look up the volumes the Audiobookshelf docs suggest
+- [x] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
+- [x] Design per volume: what it holds, size, where it mounts
+- [ ] Work on a new branch (`wip/audiobookshelf-stage2-storage`, created 2026-12-24), test with Flux suspended, merge when it works
+- [x] Proof: audiobooks and config survive a pod restart
 
 **Done:**
 - [x] ~~Stage 1: all four requirements, verified via the Service and deployed by Flux~~
