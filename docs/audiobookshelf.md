@@ -1291,6 +1291,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 
 **Stage 2: persistent volumes**
 - **Where I left off (2027-01-01, 22:00, Stage 3 non-root):** On branch `wip/audiobookshelf-stage3-nonroot`. Stage 2 big lessons done (commit `516a115`). `securityContext` (`runAsUser/runAsGroup/fsGroup: 1000`) applied by hand: the pod **crashes** (`SQLITE_READONLY`, `EACCES` on `/metadata`) because the files on prodesk01 are still `0 0` (root). **Flux `apps` is still suspended.** Next: find out why `fsGroup` wasn't applied (check the Deployment in the cluster, `id` + `ls -ln` in the pod, pod events, which volume types support `fsGroup`). Then the fix through GitOps, merge, `flux resume`. Then the Cloudflare tunnel + SOPS.
+  - **Pick up at:** the docs section [Set the security context for a Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-container).
 - *Earlier:* end of Stage 2: deployed through GitOps, Flux resumed.
 - [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
 - [x] Look up the volumes the Audiobookshelf docs suggest
