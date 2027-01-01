@@ -975,7 +975,17 @@ $ kubectl describe pod -n audiobookshelf audiobookshelf-deployment-668db75cbf-fm
 
 **Persistence** (2027-01-01): uploaded a podcast through `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005`, deleted the pod, logged back in on the new pod: the podcast was still there and played (*Ali Baba and the 40 Bandits*).
 
-**GitOps:** still to do: merge `wip/audiobookshelf-stage2-storage` into `main`, `flux resume kustomization apps`.
+**GitOps** (2027-01-01): merged `wip/audiobookshelf-stage2-storage` into `main` (merge commit `a5e5653`; git opened nano for the merge message because `main` had new commits), pushed, then resumed Flux:
+```
+$ flux resume kustomization apps
+✔ kustomization resumed
+✔ applied revision main@sha1:a5e56532445320baba846813605de32b348cf27e
+
+$ flux get kustomizations
+NAME    REVISION              SUSPENDED    READY    MESSAGE
+apps    main@sha1:a5e56532    False        True     Applied revision: main@sha1:a5e56532
+```
+After Flux applied `main`: all 4 PVs and PVCs still `Bound` (age 56m, so not recreated; `prune: true` kept them because they're in `main`), pod `audiobookshelf-deployment-764749cd6b-lh596` `Running` 1/1 (new pod, rolled out by Flux).
 
 ---
 
@@ -1083,13 +1093,15 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 
 **Stage 1: done** (2026-12-21). Merged into `main` (`62ff950`), Flux resumed, `apps` Ready True. Deployed through GitOps.
 
+**Stage 2: done** (2027-01-01). Merged into `main` (`a5e5653`), Flux resumed, `apps` Ready True on `main@sha1:a5e56532`. Deployed through GitOps.
+
 **Stage 2: persistent volumes**
-- **Where I left off (2027-01-01, afternoon):** 4 `local` PVs (one per folder, `/srv/k8s/audiobookshelf/<folder>` on `prodesk01`, folders created by hand), 4 PVCs with `storageClassName: local-storage`, all `Bound`. Pod `Running` with mounts `/config`, `/metadata`, `/audiobooks`, `/podcasts`. **Flux `apps` still suspended.** Next: persistence test (put data in, restart the pod, check in the app and on prodesk01), then merge to `main` and resume Flux.
+- **Where I left off (2027-01-01, end of Stage 2):** Stage 2 deployed through GitOps, Flux resumed. Next: go through the big Stage 2 lessons (8 themes), the colour-coded template, the open `config-vol` naming test. Then Stage 3.
 - [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
 - [x] Look up the volumes the Audiobookshelf docs suggest
 - [x] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
 - [x] Design per volume: what it holds, size, where it mounts
-- [ ] Work on a new branch (`wip/audiobookshelf-stage2-storage`, created 2026-12-24), test with Flux suspended, merge when it works
+- [x] Work on a new branch (`wip/audiobookshelf-stage2-storage`, created 2026-12-24), test with Flux suspended, merge when it works (merged 2027-01-01)
 - [x] Proof: audiobooks and config survive a pod restart
 
 **Done:**
