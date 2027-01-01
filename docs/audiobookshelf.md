@@ -393,8 +393,8 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
 ## Stage 2: Persistent volumes
 
 **Requirements**
-- [ ] A PVC for every volume the Audiobookshelf docs suggest
-- [ ] Audiobooks and config survive a pod restart
+- [x] A PVC for every volume the Audiobookshelf docs suggest (4 PVCs: config, metadata, audiobooks, podcasts; each `Bound` to its own `local` PV)
+- [x] Audiobooks and config survive a pod restart (uploaded podcast still there and playable after deleting the pod; login still works)
 
 **Design / thoughts**
 - **Volumes, in my own words:** I will need 4 separate volumes for `/config`, `/metadata`, `/audiobooks` and `/podcasts`. All these are on the pod side (right of the `:`).
@@ -420,6 +420,24 @@ audiobookshelf   ClusterIP   <internal>   <none>        3005/TCP   7h47m
 - **Branch naming, in my own words:** I named the branch `wip/audiobookshelf-stage2-storage` (`wip/<project>-<stage>-<topic>`). This way multiple projects can use the same convention, because the branch name declares which project it belongs to.
 
 **Log**
+
+### 2027-01-01: Persistence test
+**Plan (in my own words):**
+1. Download a podcast.
+2. Log in to Audiobookshelf.
+3. Upload the podcast.
+4. Delete the pod.
+5. Log back in to Audiobookshelf, and expect to find the podcast.
+**Did:**
+- Port-forward through the Service: `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005`
+- Logged in and uploaded the podcast.
+- Deleted the pod; the Deployment created a new one. Restarted the port-forward.
+**Result:** **The podcast is still there after the pod restart.** Played a small section of *Ali Baba and the 40 Bandits* in the browser.
+**Failed:**
+**Fix:**
+**Learned (in my own words):** 1 PVC needs 1 PV of its own. You need a `kind: PersistentVolume` and a `kind: PersistentVolumeClaim`, and the deployment needs a StorageClass set.
+*(Explanation by Claude after Stage 2 was solved: `storageClassName` is set on the **PV and the PVC** (both `local-storage`, so they match); the Deployment only refers to the PVC by `claimName`.)*
+**Commit/PR:**
 
 ### 2027-01-01: First real test with Flux suspended
 **Did:** Followed the *Recipe* (command reference), `storageClassName` still commented out:
@@ -935,6 +953,30 @@ Switched to a new branch 'wip/audiobookshelf-stage2-storage'
 
 **Proof it's done**
 
+**Stage 2: what I learned**
+- **In my own words:** 1 PVC needs 1 PV of its own. You need a `kind: PersistentVolume` and a `kind: PersistentVolumeClaim`, and the deployment needs a StorageClass set. *(Claude: `storageClassName` goes on the PV and the PVC; the Deployment refers to the PVC by `claimName`.)*
+
+**Storage** (2027-01-01, applied from `wip/audiobookshelf-stage2-storage` with Flux suspended):
+```
+$ kubectl get pv
+NAME                           CAPACITY   STATUS   CLAIM                                          STORAGECLASS
+audiobookshelf-audiobooks-pv   5Gi        Bound    audiobookshelf/audiobookshelf-audiobooks-pvc   local-storage
+audiobookshelf-config-pv       1Gi        Bound    audiobookshelf/audiobookshelf-config-pvc       local-storage
+audiobookshelf-metadata-pv     1Gi        Bound    audiobookshelf/audiobookshelf-metadata-pvc     local-storage
+audiobookshelf-podcasts-pv     5Gi        Bound    audiobookshelf/audiobookshelf-podcasts-pvc     local-storage
+
+$ kubectl describe pod -n audiobookshelf audiobookshelf-deployment-668db75cbf-fm6z2 | grep -A6 Mounts
+    Mounts:
+      /audiobooks from audiobookshelf-audiobooks-pvc (rw)
+      /config from audiobookshelf-config-pvc (rw)
+      /metadata from audiobookshelf-metadata-pvc (rw)
+      /podcasts from audiobookshelf-podcasts-pvc (rw)
+```
+
+**Persistence** (2027-01-01): uploaded a podcast through `kubectl port-forward -n audiobookshelf svc/audiobookshelf 3005`, deleted the pod, logged back in on the new pod: the podcast was still there and played (*Ali Baba and the 40 Bandits*).
+
+**GitOps:** still to do: merge `wip/audiobookshelf-stage2-storage` into `main`, `flux resume kustomization apps`.
+
 ---
 
 ## Stage 3: Non-root + public access
@@ -1044,11 +1086,11 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 **Stage 2: persistent volumes**
 - **Where I left off (2027-01-01, afternoon):** 4 `local` PVs (one per folder, `/srv/k8s/audiobookshelf/<folder>` on `prodesk01`, folders created by hand), 4 PVCs with `storageClassName: local-storage`, all `Bound`. Pod `Running` with mounts `/config`, `/metadata`, `/audiobooks`, `/podcasts`. **Flux `apps` still suspended.** Next: persistence test (put data in, restart the pod, check in the app and on prodesk01), then merge to `main` and resume Flux.
 - [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
-- [ ] Look up the volumes the Audiobookshelf docs suggest
-- [ ] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
-- [ ] Design per volume: what it holds, size, where it mounts
+- [x] Look up the volumes the Audiobookshelf docs suggest
+- [x] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
+- [x] Design per volume: what it holds, size, where it mounts
 - [ ] Work on a new branch (`wip/audiobookshelf-stage2-storage`, created 2026-12-24), test with Flux suspended, merge when it works
-- [ ] Proof: audiobooks and config survive a pod restart
+- [x] Proof: audiobooks and config survive a pod restart
 
 **Done:**
 - [x] ~~Stage 1: all four requirements, verified via the Service and deployed by Flux~~
