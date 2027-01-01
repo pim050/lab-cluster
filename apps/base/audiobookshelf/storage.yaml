@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: audiobookshelf-config-pvc # PVC, points to claimName, mounted at '- mountPath: /app/<folder-name>
+  name: audiobookshelf-config-pvc # PVC, points to claimName, mounted at ' /<folder-name>/
   namespace: audiobookshelf
 spec:
   accessModes:
