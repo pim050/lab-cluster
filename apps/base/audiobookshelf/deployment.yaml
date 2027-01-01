@@ -33,20 +33,12 @@ spec:
         - name: audiobookshelf-config-pvc
           persistentVolumeClaim:
             claimName: audiobookshelf-config-pvc # this is the receiving end of the audiobookshelf-config pvc
-          hostPath:
-            path: /srv/k8s/audiobookshelf/config
         - name: audiobookshelf-metadata-pvc
           persistentVolumeClaim:
             claimName: audiobookshelf-metadata-pvc
-          hostPath:
-            path: /srv/k8s/audiobookshelf/metadata
         - name: audiobookshelf-audiobooks-pvc
           persistentVolumeClaim:
             claimName: audiobookshelf-audiobooks-pvc
-          hostPath:
-            path: /srv/k8s/audiobookshelf/audiobooks
         - name: audiobookshelf-podcasts-pvc
           persistentVolumeClaim:
             claimName: audiobookshelf-podcasts-pvc
-          hostPath:
-            path: /srv/k8s/audiobookshelf/podcasts
