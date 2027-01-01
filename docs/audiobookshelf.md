@@ -956,6 +956,105 @@ Switched to a new branch 'wip/audiobookshelf-stage2-storage'
 **Stage 2: what I learned**
 - **In my own words:** 1 PVC needs 1 PV of its own. You need a `kind: PersistentVolume` and a `kind: PersistentVolumeClaim`, and the deployment needs a StorageClass set. *(Claude: `storageClassName` goes on the PV and the PVC; the Deployment refers to the PVC by `claimName`.)*
 
+**Stage 2: the big lessons** *(reviewed after Stage 2 was solved, one theme at a time)*
+
+**1. Names**
+- **In my own words:** The PV can be named whatever; it does not matter. It helps if it's descriptive of what it is. Looking at `storage.yaml`, there is no direct connection whatsoever between the details listed in the `kind: PersistentVolume` and the `kind: PersistentVolumeClaim`.
+- **In my own words (2):** `storageClassName` and `accessModes` match in `storage.yaml`. In `deployment.yaml`, from the pod side, the internal `/config` folder has a name, `audiobookshelf-config-pvc`: `mountPath` is linked with the `name` one line below. This happens at the container level. At the level where the volumes are claimed, the `-pvc` names match. The binding happens here.
+- *Explanation by Claude after Stage 2 was solved:* there are **3 separate links**, each with its own rule:
+  ```
+  PV  audiobookshelf-config-pv          (name: free choice)
+   ▲  BINDING, done by the cluster, not by a name:
+   │  same storageClassName (local-storage), same accessModes (ReadWriteOnce),
+   │  PV capacity ≥ PVC request. 1 PV ↔ 1 PVC.
+   ▼
+  PVC metadata.name: audiobookshelf-config-pvc
+   ▲  LINK A: exact copy
+   ▼
+  Deployment (pod level)  volumes[].persistentVolumeClaim.claimName: audiobookshelf-config-pvc
+                          volumes[].name: <free choice, here also audiobookshelf-config-pvc>
+   ▲  LINK B: exact copy
+   ▼
+  Deployment (container level)  volumeMounts[].name  +  mountPath: /config (from the app's docs)
+  ```
+  So #2 ↔ #3 is one pair (PVC name ↔ `claimName`), and #4 ↔ #5 is another pair (`volumes.name` ↔ `volumeMounts.name`). The two pairs don't have to match each other; in my files they happen to be the same name. The `volumes` list is at **pod** level (in the pod spec), not node level. The PV ↔ PVC **binding** isn't in the Deployment at all: the cluster does it, matching on `storageClassName`, `accessModes` and size.
+  - Test that would show it: rename #4 and #5 to `config-vol`, leave #2 and #3 alone. It should still work. (The open `config-vol` test from 2026-12-31.)
+  - Decided not to run the `config-vol` test (2027-01-01).
+- Visual version (made by Claude): Obsidian `Homelab OS/Storage links - PV PVC Deployment.canvas`, colour-coded with arrows.
+
+**2. One volume type per entry**
+- **In my own words:** `hostPath` and `persistentVolumeClaim` are specific ways to reach a "folder" that the pod can use. When you list a new volume in `spec.volumes` and give it a name, it's not possible to have that name point to two different locations. At the time I was trying to link/bind the concepts of the PV and the PVC in the wrong place. In short: a volume type is a folder, reached/found through a whole range of possible ways. Options to reach a volume: https://kubernetes.io/docs/reference/storage/volume-types/. In the end I removed the node's path from `spec.volumes` and declared it in `storage.yaml`.
+- *Explanation by Claude after Stage 2 was solved:* the node's path went into the **PV** as `local.path`, and `local` is itself a volume type. So the rule holds on both sides: the pod's volume has 1 type (`persistentVolumeClaim`), the PV has 1 type (`local`). The PVC is the bridge between them. (The list of types is also on [Volumes → Types of volumes](https://kubernetes.io/docs/concepts/storage/volumes/#volume-types).)
+
+**3. StorageClass**
+- **In my own words:** When you do not declare a StorageClass and leave it out (`# storageClassName`), the cluster will default to local-storage. When you do declare it but leave the string `""` empty, the cluster will default. If you want control, you declare the StorageClass. First they had no class name. Later it was the same, but created with `""`. And with `local-storage` I was able to point to a specific location of my choosing.
+- *Explanation by Claude after Stage 2 was solved* (two corrections, with the evidence from my own log):
+
+  | PVC `storageClassName` | What happened (my tests, 2027-01-01) | Who made the PV |
+  |---|---|---|
+  | left out | 4 new `pvc-...` PVs with `local-path`, under `/var/lib/rancher/k3s/storage/` | the cluster: **dynamic provisioning** by the **default** class `local-path` (not `local-storage`) |
+  | `""` | PVCs `Pending`: *no persistent volumes available for this claim and no storage class is set*; **no** new PVs | nobody: `""` means "**no** class, don't use the default". It only binds to a PV that also has no class |
+  | `local-storage` | each PVC `Bound` to my own PV | me: **static provisioning**, PVs written in `storage.yaml` |
+
+  `local-storage` is not a StorageClass object in the cluster (`kubectl get storageclass` only shows `local-path`). Here it works as a **label** that the PV and the PVC share, so they find each other.
+
+- **In my own words:** The clarification on `""` helped.
+- **My question:** Why did the data for linkding survive, and was there a connection? Because the PV was made by the cluster, and that's how the volume was bound to the claim?
+- *Answer by Claude:* Yes. linkding's PVC has no `storageClassName`, so the default `local-path` provisioner **created a PV for that exact PVC** and bound them right away (the PV's CLAIM says `linkding/linkding-data-pvc`). The data lives on prodesk01 in `/var/lib/rancher/k3s/storage/pvc-aac4..._linkding_linkding-data-pvc`. It survives because the **PV and PVC live independently of the pod**: a pod restart only unmounts and remounts the same folder. Same as my Audiobookshelf test.
+  - When data **would** be lost: if the PVC is deleted (by hand, or by Flux `prune` when it leaves `main`). Reclaim policy `Delete` then makes `local-path` delete the PV **and its folder**. My own `local` PVs behave differently: there's no provisioner to delete anything, so the PV goes `Failed` and the folder stays (manual cleanup, like `audiobookshelf-pv`).
+
+**4. 1 PV ↔ 1 PVC**
+- **In my own words:** Was it maybe an alphabetical-order thing? In the end, it's as simple as: you can only make a bind between a single volume and a single storage class?
+- *Explanation by Claude after Stage 2 was solved:*
+  - **Alphabetical: partly, yes.** `kubectl apply -k` sends the PVCs in name order (`audiobooks`, `config`, `metadata`, `podcasts`), as the apply output shows. All 4 fitted the 15Gi PV, so the first claim the cluster handled got it. That's luck of the order, not a rule.
+  - **The rule is 1 PV ↔ 1 PVC, not 1 volume ↔ 1 storage class.** A StorageClass can be shared by many PVs and PVCs: all 4 of mine now use `local-storage`, and all `local-path` PVs share `local-path`. Binding is exclusive: a PV stores exactly **one** claim (its CLAIM column), even if that claim asks for less than the PV's size (5Gi request got the whole 15Gi PV).
+
+**5. `local` volumes**
+- **In my own words:** I had to create and declare a folder on the node. I had to create the claim that the container could make for that folder. And in the pod I had to link the container's folder to the PVC.
+- *Explanation by Claude after Stage 2 was solved:* the claim and the pod link were also needed for linkding. What's **extra** because I chose `local` PVs (what `local-path` did for linkding automatically):
+
+  | Task | linkding (`local-path`) | Audiobookshelf (`local`) |
+  |---|---|---|
+  | Write the PV | the provisioner | me (`kind: PersistentVolume`) |
+  | Create the folder on the node | the provisioner | me (`sudo mkdir -p` on prodesk01; otherwise `FailedMount: path ... does not exist`) |
+  | Tie it to a node | the provisioner (`selected-node: prodesk01`) | me (`nodeAffinity`: `kubernetes.io/hostname In prodesk01`) |
+  | Clean up after the PVC is deleted | the provisioner deletes PV + folder | me (PV went `Failed`; `kubectl delete pv`; folder stays on disk) |
+
+**6. `mountPath` comes from the app**
+- **In my own words:** The container would still write its data to `/config`. The PVC and PV were set up to watch `/app/config`, so everything would work and pass. The data would be ephemeral, because it would stay in the pod and not find its way out to the persistent volume. The door was open at the time, but at `/app/config`. Killing and redeploying would have meant loss of data.
+- *Claude:* exactly, and no check would have warned me: `Running`, `Bound` and a passing dry run all look fine. Only the persistence test (or comparing with the app's docs) catches it. Same lesson as `PORT` in Stage 1: the **app** decides where it listens and where it writes; Kubernetes just has to point there.
+
+**7. What's in the cluster vs. what's in my file**
+- **In my own words:** The cluster is in a state. Changing something in the deployment only appears in the cluster when the deployment is run, and that only happens during pod creation.
+- *Explanation by Claude after Stage 2 was solved:* there are **3 copies** of the truth, and a change has to travel through all of them:
+  ```
+  vim buffer ──:w──▶ file on disk ──apply -k / Flux──▶ cluster (desired state) ──controller──▶ running pod
+  ```
+  - `/svr` still on disk: stuck before `:w`.
+  - New pod still had `/app/...`: stuck before `apply`. Deleting a pod doesn't read my file; the Deployment **in the cluster** makes the new pod. After `apply` with a changed pod template, the Deployment replaces the pod **by itself** (that's how `/config` arrived).
+  - `spec is immutable`: some fields can't travel that route at all (a PVC's `storageClassName`); the object has to be deleted and recreated.
+  - `Terminating`: the cluster protects a PVC while a pod still uses it (`pvc-protection`).
+  - Routine (suggested by Claude): `:x` → `grep` the file → `--dry-run=server` → `apply -k` → check the **cluster**, not the file (`describe ... | grep -A6 Mounts`, `get pv,pvc`).
+
+**8. Testing: dry run vs. real test**
+- **In my own words:** The dry run showed whether the binding and links were correct, for all the separate PVs/PVCs. The checks after `kubectl apply` showed the old 15Gi PV, and that only the first (audiobooks) PVC was bound while the 3 remaining didn't get anything.
+- *Explanation by Claude after Stage 2 was solved:* the dry run **doesn't** check binding. It checks whether each object is **valid on its own**. Proof from my log: the dry run with 1 PV and 4 PVCs passed, but the real test left 3 PVCs `Pending`.
+
+  | Caught by the dry run (object is invalid) | Only shown by the real test (objects valid, but don't work together) |
+  |---|---|
+  | hidden spaces (`MalformedYAMLError`), missing `apiVersion` | default `local-path` took over (no `storageClassName`) |
+  | `persistentVoumeClaim`, `5Gik` | `""` vs `local-storage`: PVCs `Pending` |
+  | `volumeMounts[].name: Not found` (link B) | 1 PV for 4 PVCs: 3 `Pending` |
+  | `may not specify more than 1 volume type`, `cannot restore struct` | `spec is immutable`, `Terminating`, old PV `Failed` |
+  | | `FailedMount: path ... does not exist` (folders) |
+  | | `/app/config` vs `/config`: only the persistence test / the app's docs |
+
+  Rule of thumb: **dry run = "is each piece valid?"**, **real test = "do the pieces work together, on this node, for this app?"**
+
+- **Insight (in my own words):** The real testing is where having a production and a staging cluster comes in. How else would you safely test these last parts without impacting a live service?
+- *Claude:* yes, that's exactly why teams split environments. My repo already has that shape (`clusters/staging/`, `apps/staging/`): right now staging is the only cluster, so my "real tests" ran on the cluster that also runs linkding. A `production` overlay/cluster would get the change only after it has proven itself in staging. Cheaper ways to get a safe test place: a separate namespace, or a throwaway local cluster (e.g. k3d/kind).
+
+
 **Storage** (2027-01-01, applied from `wip/audiobookshelf-stage2-storage` with Flux suspended):
 ```
 $ kubectl get pv
