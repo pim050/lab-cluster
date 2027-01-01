@@ -1165,7 +1165,14 @@ FATAL: [Server] Unhandled rejection: Error ...
 **Fix:**
 **Learned:**
 **Commit/PR:**
-**State:** Flux `apps` is **suspended**.
+**State:** Flux `apps` was suspended during the test. At 22:00 resumed for the night:
+```
+$ flux resume kustomization apps
+✔ applied revision main@sha1:2e29fee6b23c2044df9eadc20024cfe743d43956
+$ kubectl get pods -n audiobookshelf
+audiobookshelf-deployment-764749cd6b-8hwp4   1/1     Running   0          20s
+```
+Flux rolled back to `main` (no `securityContext`, runs as root), so the app works overnight. Same ReplicaSet hash `764749cd6b` as before the test. Tomorrow: `flux suspend` again before applying the branch.
 
 ### 2027-01-01: Work branch for Stage 3 (non-root)
 **Did:** `git switch -c wip/audiobookshelf-stage3-nonroot` (same convention as Stage 2: `wip/<project>-<stage>-<topic>`).
@@ -1290,7 +1297,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 **Stage 2: done** (2027-01-01). Merged into `main` (`a5e5653`), Flux resumed, `apps` Ready True on `main@sha1:a5e56532`. Deployed through GitOps.
 
 **Stage 2: persistent volumes**
-- **Where I left off (2027-01-01, 22:00, Stage 3 non-root):** On branch `wip/audiobookshelf-stage3-nonroot`. Stage 2 big lessons done (commit `516a115`). `securityContext` (`runAsUser/runAsGroup/fsGroup: 1000`) applied by hand: the pod **crashes** (`SQLITE_READONLY`, `EACCES` on `/metadata`) because the files on prodesk01 are still `0 0` (root). **Flux `apps` is still suspended.** Next: find out why `fsGroup` wasn't applied (check the Deployment in the cluster, `id` + `ls -ln` in the pod, pod events, which volume types support `fsGroup`). Then the fix through GitOps, merge, `flux resume`. Then the Cloudflare tunnel + SOPS.
+- **Where I left off (2027-01-01, 22:00, Stage 3 non-root):** On branch `wip/audiobookshelf-stage3-nonroot`. Stage 2 big lessons done (commit `516a115`). `securityContext` (`runAsUser/runAsGroup/fsGroup: 1000`) applied by hand: the pod **crashes** (`SQLITE_READONLY`, `EACCES` on `/metadata`) because the files on prodesk01 are still `0 0` (root). Flux `apps` resumed for the night (app runs as root from `main`); suspend again before testing. Next: find out why `fsGroup` wasn't applied (check the Deployment in the cluster, `id` + `ls -ln` in the pod, pod events, which volume types support `fsGroup`). Then the fix through GitOps, merge, `flux resume`. Then the Cloudflare tunnel + SOPS.
   - **Pick up at:** the docs section [Set the security context for a Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-container).
 - *Earlier:* end of Stage 2: deployed through GitOps, Flux resumed.
 - [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
