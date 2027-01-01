@@ -35,6 +35,7 @@ Started: 2026-12-21
   - [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) (Stage 2)
   - [Volumes → hostPath](https://kubernetes.io/docs/concepts/storage/volumes/#hostpath) (Stage 2)
   - [Volumes → local](https://kubernetes.io/docs/concepts/storage/volumes/#local) (Stage 2)
+  - [Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) (Stage 3)
   - [Configure a Pod to Use a PersistentVolume for Storage](https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/) (Stage 2)
 
 ## Use of AI
@@ -1096,8 +1097,99 @@ After Flux applied `main`: all 4 PVs and PVCs still `Bound` (age 56m, so not rec
 - [ ] Tunnel secret encrypted with SOPS, deployed by Flux
 
 **Design / thoughts**
+- **Non-root (my draft):**
+  ```yaml
+  securityContext:
+    fsGroup: 1000     # group ID
+    runAsUser: 1000   # user ID
+    runAsGroup: 1000  # group ID
+  ```
+  UID/GID 1000 = the `node` user from `/etc/passwd` in the pod.
+  - **Where (in my own words):** `securityContext` goes in `spec.template.spec`, at the same indentation as `containers`. So: pod level.
+  - **`fsGroup` (in my own words):** `fsGroup` sets the group ID on all files made in the folders declared in `volumeMounts`. From the docs ([Configure a Security Context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)):
+    > The owner for volume /data/demo and any files created in that volume will be Group ID 2000.
+  - **Current ownership on prodesk01** (written while the app ran as root):
+    ```
+    pim@prodesk01 /srv/k8s/audiobookshelf/podcasts/alibaba_01_anoniem_64kb $ ls -lah
+    drwxr-xr-x 2 root root 4.0K Jan  1 16:13 .
+    drwxr-xr-x 3 root root 4.0K Jan  1 16:13 ..
+    -rw-r--r-- 1 root root  12M Jan  1 16:13 alibaba_01_anoniem_64kb.mp3
+    -rw-r--r-- 1 root root  13M Jan  1 16:13 alibaba_02_anoniem_64kb.mp3
+    -rw-r--r-- 1 root root  16M Jan  1 16:13 alibaba_03_anoniem_64kb.mp3
+    -rw-r--r-- 1 root root  13M Jan  1 16:13 alibaba_04_anoniem_64kb.mp3
+    ```
+    User error during the Stage 2 test: I uploaded the audiobook (*Ali Baba*) into the **podcasts** folder. The persistence proof still holds: the files are on the node's disk and survived the pod restart.
+  - **My expectation (to test):** these files will remain owned by root, because they were uploaded when the app ran as root.
 
 **Log**
+
+### 2027-01-01: First test with securityContext (non-root)
+**Did:** Added the pod-level `securityContext` (`runAsUser: 1000`, `runAsGroup: 1000`, `fsGroup: 1000`) to `deployment.yaml`. Dry run passed (everything `configured (server dry run)`). Then `flux suspend kustomization apps` and `kubectl apply -k apps/staging/audiobookshelf/`: everything `configured`.
+- The `last-applied-configuration` warning now also shows for the PVs and PVCs: since the Stage 2 merge they were created by Flux, not by `kubectl apply` (same harmless warning as in Stage 1).
+**Result:** *Ali Baba* is still owned by root (matches my expectation):
+```
+pim@prodesk01 $ ls -ln /srv/k8s/audiobookshelf/podcasts/alibaba_01_anoniem_64kb/
+-rw-r--r-- 1 0 0 12359168 Jan  1 16:13 alibaba_01_anoniem_64kb.mp3
+-rw-r--r-- 1 0 0 12769280 Jan  1 16:13 alibaba_02_anoniem_64kb.mp3
+-rw-r--r-- 1 0 0 15792128 Jan  1 16:13 alibaba_03_anoniem_64kb.mp3
+-rw-r--r-- 1 0 0 12964352 Jan  1 16:13 alibaba_04_anoniem_64kb.mp3
+```
+Owner **and** group are both still `0` (root); `fsGroup: 1000` did not change the group on these existing files.
+The new pod doesn't start:
+```
+$ kubectl get pods -n audiobookshelf audiobookshelf-deployment-d8847d66-2w7tq
+NAME                                       READY   STATUS   RESTARTS        AGE
+audiobookshelf-deployment-d8847d66-2w7tq   0/1     Error    5 (2m17s ago)   3m55s
+```
+Logs of the crashed container (trimmed):
+```
+$ kubectl logs -n audiobookshelf audiobookshelf-deployment-d8847d66-2w7tq --previous
+Options: CONFIG_PATH=/config, METADATA_PATH=/metadata, PORT=3005, ...
+[Database] Initializing db at "/config/absdatabase.sqlite"
+[Database] Db connection was successful
+FATAL: [Server] Unhandled rejection: Error ...
+  parent: [Error: SQLITE_READONLY: attempt to write a readonly database] { code: 'SQLITE_READONLY', sql: 'DELETE FROM `playbackSessions` WHERE `timeListening` <= 3' }
+[LogManager] Appended crash log [Error: EACCES: permission denied, open '/metadata/logs/crash_logs.txt']
+```
+**Failed (in my own words):** What stood out for me: *attempt to write a readonly database*.
+- On prodesk01 I went to `/srv/k8s/audiobookshelf/metadata/logs/` but did not find `crash_logs.txt`: the app couldn't write it. The folder itself is 'locked' and owned by root.
+- **Options (in my own words):**
+  1. Delete the Deployment, the volumes and all the data, otherwise the read/write rules would be a problem.
+  2. On the node, `chown` all the root-owned folders/files to `1000:1000`.
+- **Thinking it through (in my own words):** The `mkdir` was run as user pim, probably a different ID. Option 2 is not GitOps: true, good call. I hadn't thought about checking the docs to see whether Kubernetes could change ownership itself.
+  - *Claude:* the folders were made with `sudo mkdir`, so they're owned by **root** (UID 0), not by pim; `ls -ln` shows `0 0`. (pim on prodesk01 has UID 1000 too, but `sudo` runs the command as root.)
+- **Option 3 (in my own words):** From the docs, [Configure volume permission and ownership change policy for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods): adding `fsGroupChangePolicy: "OnRootMismatch"` to the Deployment should force `fsGroup: 1000`. To test.
+  - **After re-reading (in my own words):** `OnRootMismatch` looks at the ownership of the volume's root directory, and only when it doesn't match the expected permissions does it change things. `Always` forces the change of permissions and ownership of the volume every time it's mounted. **`Always` is the first to test.**
+  - **Default (from the docs):** "By default, Kubernetes recursively changes ownership and permissions for the contents of each volume to match the `fsGroup` specified in a Pod's `securityContext`." So the default already behaves like `Always`; my first test ran with it, and the group still stayed `0`. Open question: why wasn't it applied?
+**Failed:**
+**Fix:**
+**Learned:**
+**Commit/PR:**
+**State:** Flux `apps` is **suspended**.
+
+### 2027-01-01: Work branch for Stage 3 (non-root)
+**Did:** `git switch -c wip/audiobookshelf-stage3-nonroot` (same convention as Stage 2: `wip/<project>-<stage>-<topic>`).
+**Result:** Working on `wip/audiobookshelf-stage3-nonroot`. Flux only deploys `main`.
+**Commit/PR:**
+
+### 2027-01-01: Start Stage 3: find the UID of the `node` user
+**Did:** Opened a shell in the running pod to look up the user:
+```
+$ kubectl exec -it -n audiobookshelf pods/audiobookshelf-deployment-764749cd6b-lh596 -- sh
+```
+Explored first (`whoami`, `ps aux`, `ls -lah`, `cat /etc/pwd` (wrong name), `tree` (not in this image)), then found the user list:
+```
+/etc # cat passwd
+root:x:0:0:root:/root:/bin/sh
+...
+nobody:x:65534:65534:nobody:/:/sbin/nologin
+node:x:1000:1000::/home/node:/bin/sh
+```
+**Result (in my own words):** `node:x:1000:1000::/home/node:/bin/sh` would be my guess for the non-root user. 1000/1000 is the typical first user number, I believe.
+**Failed:** `cat /etc/pwd`: the file is called `/etc/passwd`.
+**Fix:**
+**Learned:** `/etc/passwd` format: `name:x:UID:GID:comment:home:shell`. So `node` = UID 1000, GID 1000. *(Format explained by Claude.)*
+**Commit/PR:**
 
 **Proof it's done**
 
@@ -1117,6 +1209,7 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 | `kubectl get all -n <ns>` (c) | Everything in a namespace |
 | `kubectl get events -n <ns> --sort-by=.lastTimestamp` (c) | What happened, in order |
 | `kubectl logs -n <ns> <pod>` (c) | App output |
+| `kubectl logs -n <ns> <pod> --previous` (c) | Output of the **previous** (crashed) container |
 | `kubectl get svc -n <ns>` | Services, type, ports |
 | `kubectl get endpointslices -n <ns>` (c) | Which pod IP:port a Service forwards to |
 | `kubectl get <resource> <name> -n <ns> -o yaml` (c) | Object as the cluster stored it (incl. defaults) |
@@ -1138,6 +1231,8 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 | `kubectl exec -it -n <ns> <pod> -- sh` (d) | Shell in the container (space after `--`; this image has no bash) |
 | `netstat -ntlp` (inside pod) (m) | Which port the app **really** listens on |
 | `ps aux` (inside pod) (m) | Running processes and the user they run as |
+| `cat /etc/passwd` (inside pod) (m) | All users: `name:x:UID:GID:comment:home:shell` |
+| `id node` (inside pod) (c) | UID, GID and groups of one user |
 | `kubectl exec -n <ns> <pod> -- env` (c) | Environment variables (did the ConfigMap arrive?) |
 
 **Access**
@@ -1195,7 +1290,8 @@ Commands that proved useful in this project. *(c) = suggested by Claude, (d) = f
 **Stage 2: done** (2027-01-01). Merged into `main` (`a5e5653`), Flux resumed, `apps` Ready True on `main@sha1:a5e56532`. Deployed through GitOps.
 
 **Stage 2: persistent volumes**
-- **Where I left off (2027-01-01, end of Stage 2):** Stage 2 deployed through GitOps, Flux resumed. Next: go through the big Stage 2 lessons (8 themes), the colour-coded template, the open `config-vol` naming test. Then Stage 3.
+- **Where I left off (2027-01-01, 22:00, Stage 3 non-root):** On branch `wip/audiobookshelf-stage3-nonroot`. Stage 2 big lessons done (commit `516a115`). `securityContext` (`runAsUser/runAsGroup/fsGroup: 1000`) applied by hand: the pod **crashes** (`SQLITE_READONLY`, `EACCES` on `/metadata`) because the files on prodesk01 are still `0 0` (root). **Flux `apps` is still suspended.** Next: find out why `fsGroup` wasn't applied (check the Deployment in the cluster, `id` + `ls -ln` in the pod, pod events, which volume types support `fsGroup`). Then the fix through GitOps, merge, `flux resume`. Then the Cloudflare tunnel + SOPS.
+- *Earlier:* end of Stage 2: deployed through GitOps, Flux resumed.
 - [ ] Make a colour-coded template with arrows (A → B) of how the PVCs, `volumes` and `volumeMounts` connect
 - [x] Look up the volumes the Audiobookshelf docs suggest
 - [x] Read Kubernetes docs: Concepts → Storage → Persistent Volumes
